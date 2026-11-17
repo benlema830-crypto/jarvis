@@ -186,15 +186,22 @@ function simulate() {
       if (G.is3d) { p.vz += dz * f; q.vz -= dz * f; }
     }
   }
+  // Each spring's pull is split by how connected its two ends are (as d3-force does). Pulled at full strength by
+  // every link, a folder with 222 open notes overshot further each frame and the whole graph flew off to 1e21.
+  const springs = [], degree = new Map();
   for (const l of G.links) {
     const p = G.byId.get(l.source), q = G.byId.get(l.target);
     if (!p || !q || !visible(p) || !visible(q)) continue;
+    springs.push([l, p, q]); degree.set(p, (degree.get(p) || 0) + 1); degree.set(q, (degree.get(q) || 0) + 1);
+  }
+  for (const [l, p, q] of springs) {
     const dx = q.x - p.x, dy = q.y - p.y, dz = G.is3d ? q.z - p.z : 0;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
     const want = l.kind === 'note-link' ? length * 1.1 : length;
-    const k = (l.kind === 'note-link' ? .09 : .05) * a * (d - want) / d;
-    p.vx += dx * k; p.vy += dy * k; q.vx -= dx * k; q.vy -= dy * k;
-    if (G.is3d) { p.vz += dz * k; q.vz -= dz * k; }
+    const k = 2 * (l.kind === 'note-link' ? .09 : .05) * a * (d - want) / d;  // 2x keeps a lone pair as stiff as before
+    const dp = degree.get(p), dq = degree.get(q), kp = k * dq / (dp + dq), kq = k * dp / (dp + dq);
+    p.vx += dx * kp; p.vy += dy * kp; q.vx -= dx * kq; q.vy -= dy * kq;
+    if (G.is3d) { p.vz += dz * kp; q.vz -= dz * kq; }
   }
   for (const p of ns) {
     if (p === held) { p.vx = p.vy = p.vz = 0; continue; }
@@ -792,7 +799,8 @@ function setStage(jarvisMain, animate = true, remember = true) {
 }
 $('stageSlot').onclick = () => setStage(!graphMini);
 J.setStage = setStage;
-J.setCompact = enabled => { document.body.classList.toggle('compact-orb',!!enabled);setStage(true,false); };
+// remember=false: the corner orb shares saved settings with the main window and must not make the orb its main view.
+J.setCompact = enabled => { document.body.classList.toggle('compact-orb',!!enabled);setStage(true,false,false); };
 document.querySelector('.right').addEventListener('scroll', () => { if (graphMini) resize(); });
 
 function drawReactor(t) {
