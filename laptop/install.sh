@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Set up this Fedora laptop for Jarvis: his dashboard and a room microphone, both talking to the PC over Tailscale.
+# Set up this Fedora laptop for Jarvis: his dashboard (the agent board), talking to the PC over Tailscale.
+# The room microphone is off for good (owner, 2026-11-17); a re-run switches off one an older setup left running.
 # Run:  curl -fsSL __JARVIS_URL__/laptop | bash
 # and type the 6-digit code from the PC (tray icon > "Set up the laptop"). Nothing here needs root except
 # installing an audio recorder if the laptop has none. Run it again any time to update or re-pair.
@@ -45,39 +46,15 @@ else
 fi
 
 mkdir -p "$HOME_DIR" "$BIN" "$HOME/.config/systemd/user" "$HOME/.local/share/applications"
-curl -fsS "$URL/laptop/satellite.py" -o "$HOME_DIR/satellite.py"
 curl -fsS "$URL/laptop/icon.png" -o "$HOME_DIR/jarvis.png" || true
 
-if ! command -v arecord >/dev/null && ! command -v parecord >/dev/null && ! command -v pw-record >/dev/null; then
-  say "Installing an audio recorder (needs your password)"
-  sudo dnf install -y alsa-utils
+# The room microphone is off: stop and remove the service an older setup installed
+if [ -f "$HOME/.config/systemd/user/jarvis-room.service" ]; then
+  systemctl --user disable --now jarvis-room 2>/dev/null || true
+  rm -f "$HOME/.config/systemd/user/jarvis-room.service" "$BIN/jarvis-room" "$HOME_DIR/satellite.py"
+  systemctl --user daemon-reload
+  echo "Room microphone switched off and removed."
 fi
-
-# The room microphone: starts at login, restarts if it stops
-cat > "$HOME/.config/systemd/user/jarvis-room.service" <<'UNIT'
-[Unit]
-Description=Jarvis room microphone (talks to the Jarvis on the PC)
-After=pipewire.service pipewire-pulse.service
-
-[Service]
-ExecStart=/usr/bin/python3 %h/.local/share/jarvis-laptop/satellite.py
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-UNIT
-
-cat > "$BIN/jarvis-room" <<'SCRIPT'
-#!/usr/bin/env bash
-# jarvis-room on | off | status | log
-case "${1:-status}" in
-  on)  systemctl --user enable --now jarvis-room && notify-send -i "$HOME/.local/share/jarvis-laptop/jarvis.png" "Jarvis" "Room microphone on" 2>/dev/null || true ;;
-  off) systemctl --user disable --now jarvis-room && notify-send -i "$HOME/.local/share/jarvis-laptop/jarvis.png" "Jarvis" "Room microphone off" 2>/dev/null || true ;;
-  log) journalctl --user -u jarvis-room -n 40 --no-pager ;;
-  *)   systemctl --user is-active jarvis-room ;;
-esac
-SCRIPT
 
 cat > "$BIN/jarvis-dashboard" <<'SCRIPT'
 #!/usr/bin/env bash
@@ -99,7 +76,7 @@ user_pref("browser.tabs.warnOnClose", false);
 PREFS
 exec firefox --no-remote --profile "$PROFILE" --kiosk "$URL/login#key=$KEY"
 SCRIPT
-chmod +x "$BIN/jarvis-room" "$BIN/jarvis-dashboard"
+chmod +x "$BIN/jarvis-dashboard"
 
 cat > "$HOME/.local/share/applications/jarvis.desktop" <<DESKTOP
 [Desktop Entry]
@@ -109,26 +86,10 @@ Comment=Jarvis's dashboard (full screen; Alt+F4 closes it)
 Exec=$BIN/jarvis-dashboard
 Icon=$HOME_DIR/jarvis.png
 Categories=Utility;
-Actions=RoomOn;RoomOff;
-
-[Desktop Action RoomOn]
-Name=Room microphone on
-Exec=$BIN/jarvis-room on
-
-[Desktop Action RoomOff]
-Name=Room microphone off
-Exec=$BIN/jarvis-room off
 DESKTOP
-
-systemctl --user daemon-reload
-systemctl --user enable jarvis-room
-systemctl --user restart jarvis-room   # a re-run (to update) starts the new program now
-sleep 2
-if systemctl --user is-active --quiet jarvis-room; then ROOM="on"; else ROOM="NOT running (see: jarvis-room log)"; fi
 
 say "Done"
 cat <<DONE
-  Dashboard:        open "Jarvis" from the app grid (Alt+F4 closes it). Pin it to the dash for one click.
-  Room microphone:  $ROOM. Say "Jarvis, ..." near the laptop and he answers through its speakers.
-                    Right-click the Jarvis icon for Room microphone on/off, or run: jarvis-room off
+  Dashboard:  open "Jarvis" from the app grid (Alt+F4 closes it). Pin it to the dash for one click.
+  The laptop's microphone is not used.
 DONE

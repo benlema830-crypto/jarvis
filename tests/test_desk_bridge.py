@@ -71,6 +71,9 @@ class DeskBridgeTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         desk_bridge._heard_at_pc.clear()
+        patcher = mock.patch.object(desk_bridge, "ROOM_MIC", True)  # the room-mic tests below; off is tested on its own
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.bridge = desk_bridge.Bridge()
         self.bridge.token = "laptop-key"
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), desk_bridge.make_handler(self.bridge))
@@ -202,6 +205,17 @@ class DeskBridgeTest(unittest.TestCase):
         self.assertEqual(json.loads(self.listen("Jarvis.")[1]), {"awake": True})
         with mock.patch.object(desk_bridge.time, "time", return_value=time.time() + 60):
             self.assertEqual(json.loads(self.listen("what time is it", followup=True)[1]), {"ignored": True})
+
+    # ---------- the laptop mic is off for good (owner, 2026-11-17): a clip is dropped without being transcribed ----------
+    def test_with_the_room_mic_off_no_clip_is_transcribed(self):
+        heard = []
+        self.bridge.transcribe = lambda audio: heard.append(1) or "Jarvis, open Rocket Frontier"
+        self.bridge.on_message = lambda text, reply: reply("Done", None)
+        wav = phone_bridge.to_wav(phone_bridge.np.zeros(1600, "float32"), 16000)
+        with mock.patch.object(desk_bridge, "ROOM_MIC", False):
+            status, body, _ = self.request("POST", "/room/listen", wav, {**self.key(), "Content-Type": "audio/wav"})
+        self.assertEqual((status, json.loads(body), heard), (200, {"ignored": True, "mic": "off"}, []))
+        self.assertIn("\nROOM_MIC = False ", Path(desk_bridge.__file__).read_text(encoding="utf-8"))  # shipped off
 
     # ---------- headset on at the PC: the laptop neither listens nor speaks (owner's choice "A", 2026-11-16) ----------
     def test_the_headset_in_use_pauses_the_room_mic(self):

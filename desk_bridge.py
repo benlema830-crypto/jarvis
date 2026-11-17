@@ -8,7 +8,9 @@ needs the laptop key AND the owner's Tailscale login, the same lock as the phone
                profile; every other path is passed through to the Brain page server (brain.py, 127.0.0.1:7781), so
                the laptop sees and controls exactly what the PC's page does. Requests from any other website are
                refused before they reach brain.py (its own Origin check only knows the PC).
-    Room mic   POST /room/listen with a WAV clip the laptop cut at a pause (laptop/satellite.py). Transcribed on this
+    Room mic   OFF (ROOM_MIC): the owner turned it off on 2026-11-17 because the laptop's microphone is poor and
+               Whisper kept hearing "Rocket Frontier"; clips are refused untranscribed. When on:
+               POST /room/listen with a WAV clip the laptop cut at a pause (laptop/satellite.py). Transcribed on this
                PC, acted on only when it starts with "Jarvis" (always: nothing here checks whose voice it is), and answered
                in his PC voice. A request the PC's own microphone also heard is answered once, at the PC.
     Pairing    scripts/laptop_setup.py (tray: "Set up the laptop") makes a 6-digit code valid for ten minutes, used
@@ -42,6 +44,7 @@ MAX_UPLOAD = 100_000_000  # the workshop page may hand over a large model
 REPLY_SECONDS = 170
 PAIR_SECONDS = 600
 HEARD_AT_PC_SECONDS = 8
+ROOM_MIC = False               # the laptop's microphone (see above); False = every clip is dropped unheard
 HEADSET_SECONDS = 300          # the PC's headset mic counts as in use this long after it last carried sound
 CALLED_SECONDS = 15           # after "Jarvis" alone: time to say the request and for the clip to arrive
 LOCKOUT_FAILS, LOCKOUT_SECONDS = 10, 600
@@ -199,6 +202,8 @@ class Bridge:
 
     def listen(self, audio: bytes, followup: bool) -> dict:
         """One clip from the laptop's microphone: {"ignored"}, {"awake"} or {"heard", "reply", "wav"}."""
+        if not ROOM_MIC:  # also covers a laptop still running the room-mic service: nothing it sends is transcribed
+            return {"ignored": True, "mic": "off"}
         if not self.transcribe or not self.on_message:
             return {"error": "Jarvis isn't fully started yet."}
         if self.headset_on():  # also stops a laptop still running the older program, which doesn't ask first
