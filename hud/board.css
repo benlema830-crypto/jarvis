@@ -37,6 +37,12 @@ body[data-state=offline] .jarvis,body[data-state=lost] .jarvis{color:var(--dange
 .bar-end{display:flex;align-items:center;gap:20px;white-space:nowrap}
 .quiet-link{color:var(--muted);text-decoration:none;font-size:14px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;transition:color .15s,border-color .15s}
 .quiet-link:hover{color:var(--ink);border-color:var(--line-strong)}
+.speaker{font:inherit;font-size:14px;color:var(--muted);background:none;padding:6px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer;transition:color .15s,border-color .15s,background-color .15s}
+.speaker:hover{color:var(--ink);border-color:var(--line-strong)}
+.speaker b{font-weight:600}
+.speaker[aria-pressed=true]{color:var(--accent-ink);background:var(--accent);border-color:var(--accent)}
+.speaker[aria-pressed=true]:hover{color:var(--accent-ink)}
+.speaker-note{color:var(--amber);font-size:14px}
 #clock{font:500 19px/1 var(--sans);color:var(--ink)}
 
 /* ---------- Main column ---------- */

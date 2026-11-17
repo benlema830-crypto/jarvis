@@ -464,7 +464,14 @@ class Voice:
         finally:
             hud.info['voice_warming'] = False
 
+    also_play = None  # samples -> None: gets a copy of everything played (the laptop's "Speak on laptop"; jarvis.py)
+
     def _play(self, samples: np.ndarray, on_done=None):
+        if self.also_play:
+            try:
+                self.also_play(samples)
+            except Exception:
+                pass  # the laptop's copy must never stop the PC speaking
         with self._player_lock:
             self._player.play(samples, on_done)
 

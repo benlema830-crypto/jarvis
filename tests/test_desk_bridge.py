@@ -63,7 +63,8 @@ class DeskBridgeTest(unittest.TestCase):
         self.addCleanup(self.brain.shutdown)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        for name, value in (("BRAIN_PORT", self.brain.server_port), ("PAIR", Path(folder.name) / "pair.json")):
+        for name, value in (("BRAIN_PORT", self.brain.server_port), ("PAIR", Path(folder.name) / "pair.json"),
+                            ("SPEAKER", Path(folder.name) / "speaker.json")):
             patcher = mock.patch.object(desk_bridge, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -217,6 +218,33 @@ class DeskBridgeTest(unittest.TestCase):
         self.assertEqual((status, json.loads(body), heard), (200, {"ignored": True, "mic": "off"}, []))
         self.assertIn("\nROOM_MIC = False ", Path(desk_bridge.__file__).read_text(encoding="utf-8"))  # shipped off
 
+    # ---------- "Speak on laptop": the board's switch; the laptop plays what the PC plays ----------
+    def test_speak_on_laptop(self):
+        sound = phone_bridge.np.full(2400, 0.1, "float32")
+        self.bridge.to_laptop(sound, 24000)   # switched off: nothing is kept
+        ping = json.loads(self.request("GET", "/room/ping", headers=self.key())[1])
+        self.assertIs(ping["speaker"], False)
+        self.assertEqual(json.loads(self.request("GET", "/room/voice", headers=self.key())[1]), {"next": 0})
+
+        status, body, _ = self.request("POST", "/room/speaker", b'{"on": true}', self.key())
+        self.assertEqual((status, json.loads(body)), (200, {"speaker": True}))
+        self.assertTrue(desk_bridge.Bridge().speaker_on)   # kept across a restart
+        self.assertEqual(self.request("POST", "/room/speaker", b'{"on": true}')[0], 401)   # needs the key
+
+        self.bridge.to_laptop(sound, 24000)
+        status, body, response = self.request("GET", "/room/voice?after=0", headers=self.key())
+        self.assertEqual((status, response.headers["Content-Type"], response.headers["X-Jarvis-Sound"]), (200, "audio/wav", "1"))
+        self.assertEqual(body[:4], b"RIFF")
+        # A page that just opened starts from now, and an old sound is skipped
+        self.assertEqual(json.loads(self.request("GET", "/room/voice", headers=self.key())[1]), {"next": 1})
+        self.bridge.to_laptop(sound, 24000)
+        with mock.patch.object(desk_bridge.time, "time", return_value=time.time() + desk_bridge.STALE_SECONDS + 1):
+            self.assertEqual(self.bridge.next_sound(1, wait=0), (2, None))
+
+        self.request("POST", "/room/speaker", b'{"on": false}', self.key())
+        self.bridge.to_laptop(sound, 24000)
+        self.assertEqual(self.bridge.next_sound(2, wait=0), (2, None))
+
     # ---------- headset on at the PC: the laptop neither listens nor speaks (owner's choice "A", 2026-11-16) ----------
     def test_the_headset_in_use_pauses_the_room_mic(self):
         heard = []
@@ -227,11 +255,11 @@ class DeskBridgeTest(unittest.TestCase):
         status, body, _ = self.request("POST", "/room/listen", wav, {**self.key(), "Content-Type": "audio/wav"})
         self.assertEqual((status, json.loads(body)), (200, {"ignored": True, "headset": True}))
         self.assertEqual(heard, [])  # not even transcribed
-        self.assertEqual(json.loads(self.request("GET", "/room/ping", headers=self.key())[1]), {"ok": True, "headset": True})
+        self.assertEqual(json.loads(self.request("GET", "/room/ping", headers=self.key())[1]), {"ok": True, "headset": True, "speaker": False})
 
     def test_the_laptop_listens_again_once_the_headset_has_been_flat_for_a_while(self):
         self.bridge.headset_heard = lambda: time.time() - desk_bridge.HEADSET_SECONDS - 5
-        self.assertEqual(json.loads(self.request("GET", "/room/ping", headers=self.key())[1]), {"ok": True, "headset": False})
+        self.assertEqual(json.loads(self.request("GET", "/room/ping", headers=self.key())[1]), {"ok": True, "headset": False, "speaker": False})
         self.assertEqual(self.listen("Jarvis, lights off")[0], 200)
         self.bridge.headset_heard = None   # no PC microphone (text mode): the laptop listens
         self.assertFalse(self.bridge.headset_on())

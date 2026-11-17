@@ -73,6 +73,7 @@ user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
 user_pref("browser.sessionstore.resume_from_crash", false);
 user_pref("browser.tabs.warnOnClose", false);
+user_pref("media.autoplay.default", 0);
 PREFS
 exec firefox --no-remote --profile "$PROFILE" --kiosk "$URL/login#key=$KEY"
 SCRIPT

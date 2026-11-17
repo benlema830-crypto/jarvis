@@ -262,11 +262,66 @@
     }
   }
 
+  // ---------- "Speak on laptop": the laptop plays Jarvis's voice while the owner has it switched on ----------
+  // Only where the laptop bridge serves the page (it answers /room/ping with "speaker"); never on the phone or the PC.
+  const speaker = $('speaker');
+  let speakerOn = false, blocked = false;
+  function showSpeaker() {
+    speaker.setAttribute('aria-pressed', String(speakerOn));
+    $('speakerWord').textContent = speakerOn ? 'on' : 'off';
+    $('speakerNote').hidden = !(speakerOn && blocked);
+  }
+  function playSound(blob) {  // resolves when it has finished (or couldn't play), so sounds play one after another
+    return new Promise(done => {
+      const url = URL.createObjectURL(blob), audio = new Audio(url);
+      const end = () => { URL.revokeObjectURL(url); done(); };
+      audio.onended = end; audio.onerror = end;
+      audio.play().then(() => { if (blocked) { blocked = false; showSpeaker(); } },
+                        () => { blocked = true; showSpeaker(); end(); });  // Firefox wants a click on the page first
+    });
+  }
+  async function speakerLoop() {
+    let after = null;
+    for (;;) {
+      try {
+        const response = await get('/room/voice' + (after === null ? '' : '?after=' + after));
+        if (response.status === 401) return signIn();
+        if (!response.ok) throw new Error(response.status);
+        if ((response.headers.get('Content-Type') || '').startsWith('audio/')) {
+          after = Number(response.headers.get('X-Jarvis-Sound'));
+          await playSound(await response.blob());
+        } else after = (await response.json()).next;
+        continue;
+      } catch (error) { /* Jarvis restarting or the laptop asleep: start again from now */ }
+      after = null;
+      await new Promise(done => setTimeout(done, 3000));
+    }
+  }
+  async function speakerSetup() {
+    try {
+      const response = await get('/room/ping');
+      const ping = response.ok ? await response.json() : {};
+      if (!('speaker' in ping)) return;
+      speakerOn = !!ping.speaker;
+    } catch (error) { return; }
+    speaker.hidden = false; showSpeaker();
+    document.addEventListener('click', () => { if (blocked) { blocked = false; showSpeaker(); } });
+    speaker.addEventListener('click', async () => {
+      try {
+        const response = await fetch('/room/speaker', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                        body: JSON.stringify({ on: !speakerOn }) });
+        if (response.ok) speakerOn = !!(await response.json()).speaker;
+      } catch (error) { /* stays as it was */ }
+      showSpeaker();
+    });
+    speakerLoop();
+  }
+
   if (PHONE) {
     const back = document.querySelector('.quiet-link'); back.textContent = 'Chat'; back.setAttribute('aria-label', 'Back to the chat');
     if (!key) return signIn();
   }
   tick(); setInterval(tick, 1000);
   refresh(); queue(); setInterval(queue, 30000);
-  if (PHONE) listenWithKey(); else listen();
+  if (PHONE) listenWithKey(); else { listen(); speakerSetup(); }
 })();

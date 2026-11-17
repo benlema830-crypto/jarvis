@@ -13,11 +13,15 @@ needs the laptop key AND the owner's Tailscale login, the same lock as the phone
                POST /room/listen with a WAV clip the laptop cut at a pause (laptop/satellite.py). Transcribed on this
                PC, acted on only when it starts with "Jarvis" (always: nothing here checks whose voice it is), and answered
                in his PC voice. A request the PC's own microphone also heard is answered once, at the PC.
+    Speaker    "Speak on laptop", a switch on the laptop's agent board (owner, 2026-11-17; the PC can't tell when the
+               headset is off). While it is on, everything the PC plays (voice.Voice.also_play) is kept here and the
+               board fetches it with GET /room/voice?after=<id> (a long poll) and plays it. POST /room/speaker sets it.
     Pairing    scripts/laptop_setup.py (tray: "Set up the laptop") makes a 6-digit code valid for ten minutes, used
                once. The laptop runs  curl -fsSL https://<pc>:8443/laptop | bash  and types it; POST /laptop/pair
                swaps the code for the key, which is then kept on the laptop only (chmod 600).
 """
 import base64
+import collections
 import hashlib
 import hmac
 import http.client
@@ -28,7 +32,7 @@ import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 import phone_bridge
 
@@ -38,6 +42,9 @@ BRAIN_PORT = int(os.getenv("JARVIS_BRAIN_PORT") or 7781)
 PUBLIC_PORT = 8443  # what `tailscale serve --https=8443` listens on
 STORE = ROOT / "data" / "desk-token.dpapi"
 PAIR = ROOT / "data" / "desk-pair.json"
+SPEAKER = ROOT / "data" / "laptop-speaker.json"   # "Speak on laptop", kept across restarts
+VOICE_WAIT_SECONDS = 25        # how long GET /room/voice holds on for the next sound
+STALE_SECONDS = 30             # a sound older than this is skipped (the laptop slept or lost the line)
 LAPTOP = ROOT / "laptop"
 COOKIE = "jarvis_desk"
 MAX_UPLOAD = 100_000_000  # the workshop page may hand over a large model
@@ -116,7 +123,50 @@ class Bridge:
         self.called_until = 0.0
         self.headset_heard = None  # () -> when the PC's mic last carried sound (ears.last_sound); set by jarvis.py
         self._headset_was = False
+        try:
+            self.speaker_on = bool(json.loads(SPEAKER.read_text(encoding="utf-8")).get("on"))
+        except (OSError, ValueError, AttributeError):
+            self.speaker_on = False
+        self._sounds = collections.deque(maxlen=40)   # (id, when, samples, rate)
+        self._sound_id = 0
+        self._sounds_cv = threading.Condition()
         self.busy = threading.Lock()
+
+    # ---------- "Speak on laptop" ----------
+    def set_speaker(self, on: bool) -> bool:
+        self.speaker_on = bool(on)
+        try:
+            SPEAKER.write_text(json.dumps({"on": self.speaker_on}), encoding="utf-8")
+        except OSError:
+            pass
+        print(f"(Speak on laptop: {'on' if self.speaker_on else 'off'})", flush=True)
+        return self.speaker_on
+
+    def to_laptop(self, samples, rate: int):
+        """A copy of something the PC just played (voice.Voice.also_play): kept for the laptop while the switch is on."""
+        if not self.speaker_on or not len(samples):
+            return
+        with self._sounds_cv:
+            self._sound_id += 1
+            self._sounds.append((self._sound_id, time.time(), samples, rate))
+            self._sounds_cv.notify_all()
+
+    def next_sound(self, after: int | None, wait: float = VOICE_WAIT_SECONDS):
+        """The first fresh sound after id `after`: (id, (samples, rate)), or (newest id, None) when none came within
+        `wait` seconds. No `after` (a page that just opened) answers at once, so it never plays the past."""
+        deadline = time.time() + wait
+        with self._sounds_cv:
+            while True:
+                newest = self._sound_id
+                if after is None or after > newest:  # after > newest: Jarvis restarted and the ids began again
+                    return newest, None
+                for sound_id, when, samples, rate in self._sounds:
+                    if sound_id > after and time.time() - when < STALE_SECONDS:
+                        return sound_id, (samples, rate)
+                left = deadline - time.time()
+                if left <= 0:
+                    return newest, None
+                self._sounds_cv.wait(left)
 
     def start(self) -> bool:
         if self.running:
@@ -322,7 +372,13 @@ def make_handler(bridge: Bridge):
                     return self.send(303, b"", "text/plain", {"Location": "/login"})
                 return self.send(401, {"error": "This laptop isn't paired with Jarvis."})
             if route == "/room/ping":
-                return self.send(200, {"ok": True, "headset": bridge.headset_on()})
+                return self.send(200, {"ok": True, "headset": bridge.headset_on(), "speaker": bridge.speaker_on})
+            if route == "/room/voice":
+                after = parse_qs(urlsplit(self.path).query).get("after", [""])[0]
+                sound_id, sound = bridge.next_sound(int(after) if after.isdigit() else None)
+                if sound:
+                    return self.send(200, phone_bridge.to_wav(*sound), "audio/wav", {"X-Jarvis-Sound": str(sound_id)})
+                return self.send(200, {"next": sound_id})
             self.proxy()
 
         def do_POST(self):
@@ -341,6 +397,12 @@ def make_handler(bridge: Bridge):
                 return self.send(400, {"error": "Bad request."})
             if not bridge.allowed(self.headers):
                 return self.send(401, {"error": "This laptop isn't paired with Jarvis."})
+            if route == "/room/speaker":
+                try:
+                    on = json.loads(self.body(200)).get("on")
+                except (ValueError, AttributeError):
+                    return self.send(400, {"error": "Bad request."})
+                return self.send(200, {"speaker": bridge.set_speaker(on is True)})
             if route == "/room/listen":
                 try:
                     result = bridge.listen(self.body(phone_bridge.MAX_AUDIO), "followup=1" in self.path)

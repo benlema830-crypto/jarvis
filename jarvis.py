@@ -1556,6 +1556,7 @@ def main():
     phone_bridge.BRIDGE.speak = lambda text: phone_voice_wav(voice, text)
     import desk_bridge
     desk_bridge.BRIDGE.speak = lambda text: phone_bridge.to_wav(voice.synthesize(text), RATE)  # his own voice
+    voice.also_play = lambda samples: desk_bridge.BRIDGE.to_laptop(samples, RATE)  # "Speak on laptop" on the board
     if text_mode:
         listener = threading.Thread(target=console_loop, args=(turns,), daemon=True)
     else:
