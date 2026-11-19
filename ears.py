@@ -25,6 +25,7 @@ import webrtcvad
 import voice_health
 import runtime_metrics
 import conversation_settings
+from phone_bridge import hint_echo  # the rule began on the phone and laptop microphones; every transcript needs it
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VOICEPRINT_PATH = os.path.join(HERE, "data", "voiceprint.npz")
@@ -89,6 +90,49 @@ def command_for_mode(text, woke=False, mode="wake", in_followup=False):
     return text if mode == "continuous" or in_followup else None
 
 
+class MicMissing(RuntimeError):
+    """The pinned microphone is not connected. `missing` tells voice_health that restarting PortAudio won't help."""
+    missing = True
+
+
+def log(line: str):
+    """Diagnostics in data/ears.log: what was heard, wake scores, voice-lock matches."""
+    try:
+        with open(EARS_LOG, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {line}\n")
+    except OSError:
+        pass
+
+
+def system_inputs() -> list[str]:
+    """The microphones Windows has right now, in its own order. PortAudio's list is from when it started, and a
+    position in that list opens whatever sits there now. On 2026-11-18 the headset changed how it was connected:
+    the reopened "headset" stream was the webcam's microphone, so the owner's muted headset changed nothing and a
+    video playing in the room was taken for commands."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Caps(ctypes.Structure):
+        _fields_ = [("wMid", wintypes.WORD), ("wPid", wintypes.WORD), ("vDriverVersion", wintypes.UINT),
+                    ("szPname", wintypes.WCHAR * 32), ("dwFormats", wintypes.DWORD), ("wChannels", wintypes.WORD),
+                    ("wReserved1", wintypes.WORD)]
+
+    winmm = ctypes.WinDLL("winmm")
+    names = []
+    for i in range(winmm.waveInGetNumDevs()):
+        caps = Caps()
+        if winmm.waveInGetDevCapsW(ctypes.c_size_t(i), ctypes.byref(caps), ctypes.sizeof(caps)) == 0:
+            names.append(caps.szPname)
+    return names
+
+
+def listed_inputs() -> list[str]:
+    """The microphones PortAudio believes in, without its "Sound Mapper" alias for the Windows default."""
+    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+    return [d["name"] for d in sd.query_devices() if d["hostapi"] == mme and d["max_input_channels"] > 0
+            and not d["name"].startswith("Microsoft Sound Mapper")]
+
+
 def find_input(name: str) -> int | None:
     """Mic index for a name (or part of one). None means the Windows default mic."""
     name = name.strip().lower()
@@ -131,6 +175,11 @@ class Transcriber:
     def __call__(self, audio: np.ndarray) -> str:
         with runtime_metrics.work('recognition'):
             text = self._run(audio)
+        if hint_echo(text):
+            # Whisper hands its hint words back for unclear sound. "Jarvis, Rocket Frontier, Roblox" passed as a
+            # command for weeks, and its "Jarvis" let other voices through the lock's near-match rule.
+            log(f"dropped the recogniser's own hint words handed back: {text!r}")
+            return ""
         return "" if text.lower().strip(" .!?") in HALLUCINATIONS else text
 
 
@@ -189,21 +238,16 @@ class Ears:
         self._blocks: queue.Queue[np.ndarray] = queue.Queue()
         self._phrases: queue.Queue[tuple[np.ndarray, bool, float]] = queue.Queue()
         self._busy_phrases: queue.Queue[tuple[np.ndarray, bool, float]] = queue.Queue(maxsize=1)
-        # Pinning the mic stops e.g. a Bluetooth speaker's mic taking over when it connects
-        wanted = os.getenv("JARVIS_INPUT_DEVICE", "")
-        device = find_input(wanted)
-        if wanted.strip() and device is None:
-            print(f"(Mic '{wanted}' not found - using the Windows default mic)", flush=True)
         self.last_input = self.last_processed = 0.0
         self.last_sound = 0.0  # when the mic last carried real sound (desk_bridge: is the headset in use?)
         self.last_utterance_end = None
         self.pause_seconds = conversation_settings.read()['pause_seconds']
         self._input_lock = threading.Lock()
-        self.stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=BLOCK,
-                                     device=device,
-                                     callback=self._receive)
-        self.mic = sd.query_devices(self.stream.device, kind="input")["name"]
-        self.stream.start()
+        self.stream = None
+        try:
+            self._open_input()
+        except MicMissing as missing:  # voice_health keeps trying, and opens it once it is connected
+            print(f"({missing} - not listening until it is back)", flush=True)
         threading.Thread(target=self._process_guarded, daemon=True).start()
         threading.Thread(target=self._barge_in_worker, daemon=True).start()
         print(f"Ears online: mic \"{self.mic}\", wake word \"hey Jarvis\", "
@@ -218,6 +262,19 @@ class Ears:
             block[:] = 0  # no wake word, no speech, no level: nothing heard leaves this line
         self._blocks.put(block)
 
+    def _open_input(self):
+        """Open the pinned microphone (JARVIS_INPUT_DEVICE), or the Windows default when none is pinned. Pinning
+        stops e.g. a Bluetooth speaker's or a webcam's mic taking over, so a missing pinned mic means not listening."""
+        wanted = os.getenv("JARVIS_INPUT_DEVICE", "").strip()
+        device = find_input(wanted)
+        if wanted and device is None:
+            self.mic = f"{wanted} (not connected)"
+            raise MicMissing(f"Microphone '{wanted}' is not connected")
+        self.stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=BLOCK,
+                                     device=device, callback=self._receive)
+        self.mic = sd.query_devices(self.stream.device, kind="input")["name"]
+        self.stream.start()
+
     def recover_input(self):
         """Reopen audio only; preserve the enrolled voice and loaded recognition model."""
         with self._input_lock:
@@ -231,11 +288,12 @@ class Ears:
                         pending.get_nowait()
                     except queue.Empty:
                         break
-            device = find_input(os.getenv('JARVIS_INPUT_DEVICE', ''))
-            self.stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype='int16', blocksize=BLOCK,
-                                         device=device, callback=self._receive)
-            self.mic = sd.query_devices(self.stream.device, kind='input')['name']
-            self.stream.start()
+            if listed_inputs() != system_inputs():
+                # A position in the old list is now some other microphone. Raising makes voice_health restart
+                # PortAudio, which calls this again with a true list.
+                raise OSError('The microphones changed since the audio system started')
+            self._open_input()
+        self._log('microphone reopened: ' + self.mic)
         return 'Microphone reconnected: ' + self.mic
 
     def _process_guarded(self):
@@ -333,12 +391,7 @@ class Ears:
         return done
 
     def _log(self, line: str):
-        """Diagnostics in data/ears.log: what was heard, wake scores, voice-lock matches."""
-        try:
-            with open(EARS_LOG, "a", encoding="utf-8") as f:
-                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {line}\n")
-        except OSError:
-            pass
+        log(line)
 
     def _owner_check(self, audio: np.ndarray) -> float | None:
         """Voice-lock match score, or None when no voiceprint is enrolled."""

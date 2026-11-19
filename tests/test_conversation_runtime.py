@@ -77,7 +77,8 @@ class ConversationRuntimeTest(unittest.TestCase):
         self.assertEqual(device.voiceprint, 'enrolled')
 
     def test_failed_mic_reopen_restarts_portaudio_and_retries(self):
-        device=SimpleNamespace(recover_input=Mock(side_effect=OSError), mic='Headset Microphone')
+        device=SimpleNamespace(recover_input=Mock(side_effect=OSError), mic='Headset Microphone',
+                               stream=SimpleNamespace(active=True))
         speaker=SimpleNamespace(refresh_outputs=Mock())
         with patch.multiple(health, _ears=device, _voice=speaker, _recoveries={}):
             self.assertEqual(health.recover('microphone')['status'], 'recovered')

@@ -507,7 +507,10 @@ class Voice:
             sd._initialize()
             self._player = _Player(RATE, find_output(self.output))
         if getattr(self, 'on_refresh', None):
-            self.on_refresh()
+            try:
+                self.on_refresh()
+            except Exception as exc:  # the speaker must still switch while the pinned microphone is unplugged
+                print(f"(Microphone not reopened: {exc})", flush=True)
 
     @contextlib.contextmanager
     def through(self, name: str):

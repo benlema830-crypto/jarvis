@@ -40,12 +40,15 @@ def recover(component, automatic=False):
         if component == 'microphone':
             try:
                 message = device.recover_input()
-            except Exception:
+            except Exception as exc:
                 # After sleep or a replug PortAudio keeps the stale device list; only a restart of it
                 # (which the speaker's refresh does, reopening the mic via on_refresh) sees the headset again.
-                if not hasattr(_voice, 'refresh_outputs'):
+                # A pinned mic that is simply unplugged is not cured by that, and the restart cuts off speech.
+                if getattr(exc, 'missing', False) or not hasattr(_voice, 'refresh_outputs'):
                     raise
                 _voice.refresh_outputs()
+                if not stream_active(device.stream):
+                    raise
                 message = 'Microphone reconnected: ' + device.mic
         else:
             message = device.recover_output()
