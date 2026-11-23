@@ -63,6 +63,25 @@ class ResolveTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "isn't installed"):
                 agent_models.resolve("local")
 
+    def test_uncensored_runs_claude_code_against_abliteration_and_the_plan_never_holds_the_key(self):
+        with mock.patch.object(agent_models, "uncensored_key", return_value="ak_secret"):
+            for said in ("uncensored", "Abliteration", "abliteration.ai", "uncensored cloud", "GLM"):
+                plan = agent_models.resolve(said, "high")
+                self.assertEqual((plan["choice"], plan["provider"], plan["model"], plan["effort"]),
+                                 ("uncensored", "claude", "abliterated-model-large-v2", ""), said)
+        self.assertEqual(plan["env"]["ANTHROPIC_BASE_URL"], "https://api.abliteration.ai")
+        self.assertEqual(plan["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "abliterated-model-large-v2")
+        self.assertNotIn("ak_secret", json.dumps(plan))   # the plan is saved with the session: no key in it
+        self.assertEqual(agent_models.spoken(plan), "the uncensored cloud model")
+
+    def test_uncensored_without_a_saved_key_says_so_instead_of_falling_back(self):
+        with self.assertRaisesRegex(ValueError, "no abliteration.ai key is saved"):
+            agent_models.resolve("uncensored")   # under test the real key is never read
+
+    def test_only_local_and_uncensored_have_their_own_address(self):
+        self.assertEqual([agent_models.backend(c) for c in ("opus", "fable", "codex", "local", "uncensored", "")],
+                         ["", "", "", "local", "uncensored", ""])
+
     def test_local_copy_with_room_for_instructions_is_made_once_from_the_weights_on_disk(self):
         calls = []
 
@@ -157,6 +176,19 @@ class DispatchTest(unittest.TestCase):
                 self.go("Tidy a note", model="local")
             release.assert_called_once()
 
+    def test_uncensored_gets_its_own_conversation_and_the_key_stays_out_of_the_saved_session(self):
+        self.manager.open()
+        self.go()
+        with mock.patch.object(agent_models, "uncensored_key", return_value="ak_secret"):
+            reply = self.go("Draft the page", model="uncensored")
+            self.assertIn("the uncensored cloud model", reply)
+            self.assertIn("new conversation", reply)   # the Claude conversation isn't sent to another company
+            self.assertIsNone(self.ran[1]["resume"])
+            self.assertEqual(self.ran[1]["env"]["ANTHROPIC_BASE_URL"], "https://api.abliteration.ai")
+            self.assertNotIn("ak_secret", (self.root / "sessions.json").read_text(encoding="utf-8"))
+            self.go("And the next one")              # back on Claude: a new conversation again
+        self.assertIsNone(self.ran[2]["resume"])
+
     def test_a_bad_choice_starts_nothing(self):
         self.manager.open()
         self.assertIn("Unknown agent model", self.go(model="gemini"))
@@ -183,6 +215,8 @@ class DispatchTest(unittest.TestCase):
             self.assertIn("effort", schema, name)
             self.assertIn("Opus 5.5", schema["model"]["description"])
             self.assertIn("local", schema["model"]["description"])
+            self.assertIn('"uncensored" only when the user asks', schema["model"]["description"])
+            self.assertIn("prepaid credit", schema["model"]["description"])
 
 
 class RunnerTest(unittest.TestCase):
@@ -198,6 +232,24 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(args[args.index("--model") + 1], "qwen3.5-agent")
         self.assertNotIn("--effort", args)
         self.assertEqual(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:11435")
+
+    def run_with(self, worker):
+        proc = mock.Mock()
+        proc.stdout = iter([json.dumps({"type": "result", "result": "Done", "session_id": "sid"})])
+        with mock.patch.object(terminal, "_claude_exe", return_value="claude.exe"), \
+                mock.patch.object(agent_models, "uncensored_key", return_value="ak_secret"), \
+                mock.patch.object(terminal.subprocess, "Popen", return_value=proc) as popen:
+            worker._claude("task", None)
+        return popen.call_args.kwargs["env"]
+
+    def test_the_abliteration_key_is_added_only_as_its_own_run_starts(self):
+        worker = terminal.TerminalWorker(cwd=tempfile.gettempdir())
+        worker.model, worker.env_extra = "abliterated-model-large-v2", {"ANTHROPIC_BASE_URL": agent_models.UNCENSORED_URL}
+        self.assertEqual(self.run_with(worker)["ANTHROPIC_AUTH_TOKEN"], "ak_secret")
+        for other in ({}, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:11435", "ANTHROPIC_AUTH_TOKEN": "ollama"}):
+            worker = terminal.TerminalWorker(cwd=tempfile.gettempdir())
+            worker.env_extra = other
+            self.assertNotEqual(self.run_with(worker).get("ANTHROPIC_AUTH_TOKEN"), "ak_secret")
 
     def test_a_test_can_never_start_the_real_claude_code(self):
         self.assertIsNone(terminal._claude_exe())

@@ -211,7 +211,7 @@ class TerminalWorker:
         if self.fixed_effort:
             self.effort, reason = self.fixed_effort, "chosen for this task"
         elif self.env_extra:
-            self.effort, reason = "", "not used by the local model"
+            self.effort, reason = "", "not used by this model"
         else:
             self.effort, reason = task_effort.choose("terminal", task, "", "high")
         print(f"(Agent on {self.model or 'the default model'}, effort: {self.effort or 'normal'} - {reason})", flush=True)
@@ -298,6 +298,10 @@ class TerminalWorker:
         env.pop("ANTHROPIC_API_KEY", None)  # use the user's Claude login, not Jarvis's API key
         env.pop("CLAUDECODE", None)
         env.update(self.env_extra)
+        import agent_models
+        if self.env_extra.get("ANTHROPIC_BASE_URL") == agent_models.UNCENSORED_URL:
+            # The owner's paid abliteration.ai key, for this run only. It is never saved with the session.
+            env["ANTHROPIC_AUTH_TOKEN"] = agent_models.uncensored_key()
         rules = RULES
         if self.unattended_root:
             import cc_guard
@@ -352,7 +356,7 @@ class TerminalWorker:
             if event.get("type") == "system" and event.get("subtype") == "init" and not self.env_extra:
                 # The same billing guard as the conversation (claude_code_brain.py): on the owner's plan Claude Code
                 # reports no API key in use. Anything else would be paid per token, so the run ends before its first
-                # request. The local model sets its own address and token in env_extra and is not checked.
+                # request. The local and uncensored cloud models set their own address in env_extra and are not checked.
                 source = event.get("apiKeySource") or "none"
                 if source != "none":
                     self._kill()

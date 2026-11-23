@@ -806,8 +806,8 @@ class SessionManager:
                                             (entry.get("model_choice", "") if resume and not model else model), effort)
             except ValueError as error:
                 return str(error)
-            if entry.get("unattended") and plan["choice"] == "local":
-                return "The local model can't work unattended. Queue it on Codex or Fable."
+            if entry.get("unattended") and agent_models.backend(plan["choice"]):
+                return f"{plan['words'].capitalize()} can't work unattended. Queue it on Codex or Fable."
             if plan["provider"] == "claude" and not terminal._claude_exe():
                 return "Claude Code isn't installed on this PC. Choose codex."
             if plan["provider"] == "codex" and not executable():
@@ -828,7 +828,7 @@ class SessionManager:
             if fresh:
                 entry["thread_id"] = None
             switched = entry.get("provider", "codex") != plan["provider"] or \
-                (plan["choice"] == "local") != (entry.get("model_choice") == "local")
+                agent_models.backend(plan["choice"]) != agent_models.backend(entry.get("model_choice"))
             if switched:
                 entry["thread_id"] = None  # the other kind of agent can't continue this conversation
             entry.update(provider=plan["provider"], model=plan["model"], model_choice=plan["choice"],

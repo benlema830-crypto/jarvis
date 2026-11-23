@@ -926,6 +926,9 @@ def terminal_task(task: str, continue_previous: bool = False, folder: str = "", 
             runs in a sandbox), or when the Claude plan's limit has been reached.
             "local" only when the user asks for the local, offline or private model: it is free but much
             slower and weaker, so give it small jobs.
+            "uncensored" only when the user asks for the uncensored cloud model or abliteration.ai by name: it
+            spends their prepaid credit on every job and the task leaves this PC, so never choose it yourself
+            and never send it anything private.
         effort: "low" for a small or simple job, "medium" for an ordinary one, "high" for a big, multi-part or
             stubborn one. Leave blank to use what similar tasks needed before.
     """
@@ -1061,6 +1064,9 @@ def send_agent_task(task: str, name: str = "", mode: str = "research", model: st
             runs in a sandbox), or when the Claude plan's limit has been reached.
             "local" only when the user asks for the local, offline or private model: it is free but much
             slower and weaker, so give it small jobs.
+            "uncensored" only when the user asks for the uncensored cloud model or abliteration.ai by name: it
+            spends their prepaid credit on every job and the task leaves this PC, so never choose it yourself
+            and never send it anything private.
         effort: "low" for a small or simple job, "medium" for an ordinary one, "high" for a big, multi-part or
             stubborn one. Leave blank to use what similar tasks needed before.
     """
