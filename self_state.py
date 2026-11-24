@@ -6,7 +6,8 @@ records and the conversation, and Jarvis kept repeating it after the owner had r
 
 jarvis.py calls mark_started() once at start-up; it records the time and the git commit he started on in
 data/self_state.json (so other processes can read it too). line() is then a short, live statement:
-when he started, the commit he runs, whether newer code is waiting for a restart, and whether main is pushed.
+when he started, the commit he runs, whether newer code is waiting for a restart, whether main is pushed, and
+whether the paid uncensored model is set up (agent_models.uncensored_status: he can't see its key file himself).
 It's sent with every turn's working state and wins over any older report.
 """
 import datetime
@@ -122,6 +123,11 @@ def line(now=None):
                  f"Anything said before {_when(state['started'])} (agent reports, handoffs, earlier in this "
                  "conversation) about restarting, pushing or something not being live yet is out of date: these "
                  "lines are the live answer.")
+    try:
+        import agent_models
+        parts.append(agent_models.uncensored_status())
+    except Exception:
+        pass
     text = "About you right now (checked live, beats any older report):\n" + " ".join(parts)
     _cache.update(at=now, line=text)
     return text

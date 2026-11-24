@@ -29,9 +29,15 @@ leaves this PC.
 The abliteration.ai key is kept the way the OpenAI key is (openai_api.py): encrypted for this Windows account in
 data/abliteration-key.dpapi, saved by scripts/save_abliteration_key.py, never in Jarvis's environment and never
 in a saved session. terminal.py adds it to the one Claude Code run that needs it.
+
+uncensored_status() is the live sentence about it that Jarvis is given each turn (self_state.py): whether the key
+is saved and the credit left. He can't look at the key file himself, and on 2026-11-23 he told the owner to set
+it up, going by an old report, minutes after they had.
 """
 import base64
 import json
+import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -47,9 +53,13 @@ LOCAL_BASE = "qwen3.5:9b-q8_0"     # the model downloaded on 2026-11-04
 LOCAL_AGENT = "qwen3.5-agent"      # the same weights with room for an agent's instructions and tools
 LOCAL_CONTEXT = 32768              # at Ollama's default (4096) it lost the task and just said hello
 UNCENSORED_URL = "https://api.abliteration.ai"
-# Without their "[1m]" suffix on purpose: Claude Code then keeps to its usual window and tidies up as it fills,
-# so one long job can't re-send a million tokens a turn at $3 a million.
+# Claude Code doesn't know this model, so it assumes a million-token window (seen in the first real run,
+# 2026-11-23). UNCENSORED_WINDOW is where it is told to tidy up instead, so one long job can't re-send a
+# million tokens a turn at $3 a million.
 UNCENSORED_MODEL = "abliterated-model-large-v2"
+UNCENSORED_WINDOW = "200000"
+CREDIT_SECONDS = 120               # how long a read of the prepaid balance is trusted
+_credit = {"at": 0.0, "left": None, "busy": False}
 UNCENSORED_STORE = Path(__file__).resolve().parent / "data" / "abliteration-key.dpapi"
 # What people say, mapped to a choice. Anything else is refused with the list, never guessed.
 ALIASES = {"": "", "auto": "", "default": "", "claude": "opus", "opus 5.5": "opus", "claude opus": "opus",
@@ -124,6 +134,47 @@ def save_uncensored_key(key: str) -> None:
         win32crypt.CryptProtectData(key.encode(), "JARVIS abliteration.ai", None, None, None, 0)))
 
 
+def _refresh_credit(key):
+    try:
+        request = urllib.request.Request(UNCENSORED_URL + "/v1/credits",
+                                         headers={"Authorization": f"Bearer {key}", "User-Agent": "jarvis"})
+        with urllib.request.urlopen(request, timeout=8) as response:
+            data = json.loads(response.read())["data"]
+        _credit["left"] = float(data["total_credits"]) - float(data["total_usage"])
+    except Exception:
+        _credit["left"] = None  # unknown is said as unknown, never as the last number
+    _credit.update(at=time.time(), busy=False)
+
+
+def _credit_left(key):
+    """Dollars of prepaid credit left as last read, or None. Never waits: a stale number is refreshed in the
+    background, so a turn is not held up by their server."""
+    if time.time() - _credit["at"] > CREDIT_SECONDS and not _credit["busy"]:
+        _credit["busy"] = True
+        threading.Thread(target=_refresh_credit, args=(key,), daemon=True).start()
+    return _credit["left"]
+
+
+def uncensored_status() -> str:
+    """One live sentence for Jarvis about the uncensored cloud model: usable or not, and the credit left."""
+    if not UNCENSORED_STORE.exists():
+        return ("The uncensored cloud model is not set up: no abliteration.ai key is saved on this PC. The owner "
+                "saves one by running scripts/save_abliteration_key.py; no restart is needed after that.")
+    key = uncensored_key()
+    if not key:
+        return ("The uncensored cloud model can't be used: an abliteration.ai key file is saved but can't be "
+                "read. The owner saves it again with scripts/save_abliteration_key.py.")
+    left = _credit_left(key)
+    if left is not None and left < 0.01:
+        return ("The uncensored cloud model's key is saved, but its prepaid credit is used up. The owner tops it "
+                "up at abliteration.ai; nothing else is needed.")
+    money = f" and ${left:.2f} of prepaid credit is left" if left is not None else ""
+    return (f"The uncensored cloud model (abliteration.ai Large v2) is ready to use now: its key is saved{money}. "
+            "It needs no setup and no restart, so never send the owner to do either. If they ask whether it "
+            "works, say it is ready; if they want it tried, run a small agent job on it yourself (about five "
+            "cents) rather than asking them to word a request.")
+
+
 def backend(choice) -> str:
     """"local" or "uncensored" for the choices that answer from their own address, "" for the owner's plans.
     A conversation never carries over between two of these: each would be handed the other's history."""
@@ -159,7 +210,8 @@ def resolve(model: str = "", effort: str = "") -> dict:
         plan.update(model=UNCENSORED_MODEL, effort="",  # effort levels mean nothing to it
                     env={"ANTHROPIC_BASE_URL": UNCENSORED_URL, "ANTHROPIC_API_KEY": "",
                          "ANTHROPIC_DEFAULT_OPUS_MODEL": UNCENSORED_MODEL, "ANTHROPIC_DEFAULT_SONNET_MODEL": UNCENSORED_MODEL,
-                         "ANTHROPIC_DEFAULT_HAIKU_MODEL": UNCENSORED_MODEL, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"})
+                         "ANTHROPIC_DEFAULT_HAIKU_MODEL": UNCENSORED_MODEL, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": UNCENSORED_WINDOW})
     return plan
 
 

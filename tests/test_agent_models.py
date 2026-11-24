@@ -73,6 +73,38 @@ class ResolveTest(unittest.TestCase):
         self.assertEqual(plan["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "abliterated-model-large-v2")
         self.assertNotIn("ak_secret", json.dumps(plan))   # the plan is saved with the session: no key in it
         self.assertEqual(agent_models.spoken(plan), "the uncensored cloud model")
+        # Claude Code assumes a million-token window for a model it doesn't know: it is told where to tidy up.
+        self.assertEqual(plan["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
+
+    def test_uncensored_status_says_what_is_true_now_without_naming_the_key(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Path(folder) / "key.dpapi"
+            with mock.patch.object(agent_models, "UNCENSORED_STORE", store):
+                self.assertIn("not set up", agent_models.uncensored_status())
+                store.write_bytes(b"x")
+                self.assertIn("can't be read", agent_models.uncensored_status())   # under test the key is never read
+                with mock.patch.object(agent_models, "uncensored_key", return_value="ak_secret"):
+                    with mock.patch.object(agent_models, "_credit_left", return_value=0.946):
+                        ready = agent_models.uncensored_status()
+                    with mock.patch.object(agent_models, "_credit_left", return_value=None):
+                        unknown = agent_models.uncensored_status()
+                    with mock.patch.object(agent_models, "_credit_left", return_value=0.0):
+                        empty = agent_models.uncensored_status()
+        self.assertIn("ready to use now", ready)
+        self.assertIn("$0.95 of prepaid credit is left", ready)
+        self.assertIn("no restart", ready)
+        self.assertIn("ready to use now", unknown)
+        self.assertNotIn("$", unknown)   # an unread balance is left out, not guessed
+        self.assertIn("credit is used up", empty)
+        self.assertNotIn("ak_secret", ready + unknown + empty)
+
+    def test_the_credit_balance_never_holds_up_a_turn(self):
+        with mock.patch.dict(agent_models._credit, {"at": 0.0, "left": 0.5, "busy": False}), \
+                mock.patch.object(agent_models.threading, "Thread") as thread:
+            self.assertEqual(agent_models._credit_left("ak_secret"), 0.5)   # the last read, straight away
+            thread.assert_called_once()                                    # and a fresh read started behind it
+            agent_models._credit_left("ak_secret")
+            thread.assert_called_once()                                    # not a second one while that runs
 
     def test_uncensored_without_a_saved_key_says_so_instead_of_falling_back(self):
         with self.assertRaisesRegex(ValueError, "no abliteration.ai key is saved"):

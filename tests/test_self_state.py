@@ -50,6 +50,13 @@ class SelfStateTest(unittest.TestCase):
         self.assertIn("2 commits made after you started (not live until a restart)", text)
         self.assertIn("2 commits not pushed", text)
 
+    def test_the_uncensored_model_status_is_part_of_the_line(self):
+        import agent_models
+        self.mark()
+        self.git.update({"log": "", "status": "", "rev-parse": "main", "rev-list": "0"})
+        with mock.patch.object(agent_models, "uncensored_status", return_value="The uncensored model is ready."):
+            self.assertIn("The uncensored model is ready.", self_state.line())
+
     def test_mark_started_records_this_process(self):
         self.git["rev-parse"] = "feedface"
         state = self_state.mark_started()
