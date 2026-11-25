@@ -155,6 +155,11 @@ def _credit_left(key):
     return _credit["left"]
 
 
+def credit_changed():
+    """The credit was just spent from (uncensored_brain.py), so the next read asks their server again."""
+    _credit["at"] = 0.0
+
+
 def uncensored_status() -> str:
     """One live sentence for Jarvis about the uncensored cloud model: usable or not, and the credit left."""
     if not UNCENSORED_STORE.exists():

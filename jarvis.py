@@ -338,8 +338,8 @@ class Brain:
                 # This file is written only after successful validation, so it is reused without a start-up probe.
                 self.selection.active = dict(saved)
             else:
-                self.selection.startup_error = ('The saved brain is not Claude, Codex or the local model. '
-                                                'Choose one in More > Change model.')
+                self.selection.startup_error = ('The saved brain is not Claude, Codex, the local model or the '
+                                                'uncensored cloud model. Choose one in More > Change model.')
                 self.selection.error = self.selection.startup_error
         self.selection.ready = True
         hud.info.update(model=self.selection.active['model'], provider=self.selection.active['provider'])
@@ -566,36 +566,52 @@ class Brain:
             timer.cancel()
 
     def _run(self, speak):
-        """One brain does the talking: Claude or Codex, on the owner's own plan. The one thing that can bill an
-        API is the fallback inside _run_codex, when the ChatGPT plan is at its limit (openai_api.py)."""
+        """One brain does the talking: Claude or Codex on the owner's own plan, or the local model. Two things
+        can bill an API: the fallback inside _run_codex, when the ChatGPT plan is at its limit (openai_api.py),
+        and the uncensored cloud model, which the owner switches to by name (uncensored_brain.py)."""
         if self.config['provider'] == 'codex':
             return self._run_codex(speak)
         if self.config['provider'] == 'claude_code':
             return self._run_claude_code(speak)
         if self.config['provider'] == 'local':
             return self._run_local(speak)
-        raise model_provider.ProviderError('My brain must be Claude, Codex or the local model. Choose one in More, Change model.')
+        if self.config['provider'] == 'uncensored':
+            return self._run_uncensored(speak)
+        raise model_provider.ProviderError('My brain must be Claude, Codex, the local model or the uncensored '
+                                           'cloud model. Choose one in More, Change model.')
 
     def _run_local(self, speak):
         """The local model on this PC (local_brain.py): free and offline, with the everyday tools only."""
         import local_brain
+        # Without the recent-conversation block: its earlier replies made the small model narrate instead of
+        # calling tools (see local_brain.history).
+        self._run_fresh(local_brain, self._compose(recent=False), speak,
+                        'The local model failed to answer. Check that start-local-model.bat is running.')
+
+    def _run_uncensored(self, speak):
+        """abliteration.ai's Large v2 (uncensored_brain.py): every tool, and prepaid credit spent on each reply."""
+        import uncensored_brain
+        self._run_fresh(uncensored_brain, self.system, speak,
+                        'The uncensored cloud model failed to answer. The cause is in my brain log.')
+
+    def _run_fresh(self, brain, system, speak, failed):
+        """A brain that keeps nothing between turns: each reply starts from the recent conversation as text."""
         buf = SentenceBuffer()
         def delta(text):
             for sentence in buf.feed(text):
                 speak(sentence)
         voice_health.api_state('requesting')
         try:
-            # Without the recent-conversation block: its earlier replies made the small model narrate instead of
-            # calling tools (see local_brain.history).
-            answer = local_brain.Conversation().ask(self.config['model'], self._compose(recent=False), self.messages,
-                                                    TOOL_DEFS, self._tool, delta, self.cancel)
+            answer = brain.Conversation().ask(self.config['model'], system, self.messages,
+                                              TOOL_DEFS, self._tool, delta, self.cancel)
         except (InterruptedError, Interrupted):
             raise Interrupted() from None
         except model_provider.ProviderError:
             raise
-        except Exception:
-            raise model_provider.ProviderError('The local model failed to answer. Check that '
-                                               'start-local-model.bat is running.') from None
+        except Exception as exc:
+            import traceback  # the spoken message can't say what broke; the log has to
+            print(f"({brain.__name__} turn failed: {exc!r})\n{traceback.format_exc()}", flush=True)
+            raise model_provider.ProviderError(failed) from None
         voice_health.api_state('responded')
         if self.cancel.is_set():
             raise Interrupted()
@@ -1049,7 +1065,7 @@ def wait_for_network(max_seconds: int = 45):
     """At login the network can take a few seconds to come up."""
     if saved_provider() == "local":
         return  # the local brain needs no network
-    host = "chatgpt.com" if saved_provider() == "codex" else "api.anthropic.com"
+    host = {"codex": "chatgpt.com", "uncensored": "api.abliteration.ai"}.get(saved_provider(), "api.anthropic.com")
     deadline = time.time() + max_seconds
     while time.time() < deadline:
         try:

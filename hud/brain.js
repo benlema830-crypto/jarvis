@@ -938,12 +938,14 @@ async function pollHealth() {
   renderStatus();
 }
 // The brain's name on the pill. The local model is marked: it is far weaker than the plan models, and it stayed
-// on by accident for two days in November because nothing on the page said so.
+// on by accident for two days in November because nothing on the page said so. The uncensored cloud model is
+// marked too: it is the one brain that spends money on every reply.
 J.showModel = (model, provider) => {
-  const local = provider === 'local';
-  $('modelName').textContent = !model ? '—' : local ? 'Local · ' + model.split('/').pop().split(':')[0].replace('-abliterated', '') : model;
+  const local = provider === 'local', paid = provider === 'uncensored';
+  $('modelName').textContent = !model ? '—' : paid ? 'Uncensored · Large v2' : local ? 'Local · ' + model.split('/').pop().split(':')[0].replace('-abliterated', '') : model;
   $('modelPill').classList.toggle('local', local);
-  $('modelPill').title = local ? 'The local model on this PC: free and offline, but much weaker and with fewer tools. Click to change the brain.' : "Change JARVIS's brain";
+  $('modelPill').classList.toggle('paid', paid);
+  $('modelPill').title = paid ? 'The uncensored cloud model (abliteration.ai): every reply spends your prepaid credit. Click to change the brain.' : local ? 'The local model on this PC: free and offline, but much weaker and with fewer tools. Click to change the brain.' : "Change JARVIS's brain";
 };
 async function pollModel() {
   try { const s = await J.api('/status', undefined, { timeout: 5000 }); J.showModel(s.info?.model, s.info?.provider); J.online = true; uiState = s.state || uiState; }

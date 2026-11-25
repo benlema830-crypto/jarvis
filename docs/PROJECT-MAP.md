@@ -41,7 +41,7 @@ Move records and original shortcut backups are in `data/reports/ceo-separation-2
 | Area | Files |
 | --- | --- |
 | Main loop, prompt, turn handling | jarvis.py |
-| Conversation brains | claude_code_brain.py (Claude on the owner's Claude plan, the default), codex_brain.py (Codex on the ChatGPT plan), local_brain.py (a local model on this PC through Jarvis's own Ollama, added 2026-11-11: free and offline, the everyday tools only, much weaker), model_provider.py (which one talks). The only paid path is openai_api.py, below |
+| Conversation brains | claude_code_brain.py (Claude on the owner's Claude plan, the default), codex_brain.py (Codex on the ChatGPT plan), local_brain.py (a local model on this PC through Jarvis's own Ollama, added 2026-11-11: free and offline, the everyday tools only, much weaker), uncensored_brain.py (abliteration.ai Large v2, added 2026-11-25: every tool, no pictures or web search, and each reply spends the owner's prepaid credit, so it is only chosen by name), model_provider.py (which one talks). The paid paths are uncensored_brain.py and openai_api.py, below |
 | Tools the AI can call | tools.py (registry), plus tasks.py, dictation.py, direct_files.py, app_audio.py, window_control.py, desktop.py |
 | Voice and hearing | voice.py, voicestudio_voice.py, qwen_voice.py, qwen_fast_worker.py, ears.py, voice_health.py, enroll_voice.py |
 | Knowledge vault | knowledge.py, knowledge_events.py, semantic_search.py (local embeddings) |

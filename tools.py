@@ -1735,10 +1735,16 @@ def send_telegram(text: str = "", file: str = "") -> str:
 @beta_tool(eager_input_streaming=True)
 def switch_model(model: str) -> str:
     """Switch your conversation model ("brain") when the user asks, e.g. "switch your brain to Fable",
-    "go back to Opus", "use Codex" or "go local". The choices are Claude models on the user's Claude plan (Opus,
-    Fable, Sonnet, Haiku), Codex models on their ChatGPT plan, and the local uncensored model on this PC (free,
-    offline, weaker, fewer tools); none spends API credits. Fable 5.2 is the most capable and uses the plan's
-    limits fastest. Validated with a short test and applied after this turn; tell the user that.
+    "go back to Opus", "use Codex", "go local" or "go uncensored". The choices are Claude models on the user's
+    Claude plan (Opus, Fable, Sonnet, Haiku), Codex models on their ChatGPT plan, the local uncensored model on
+    this PC (free, offline, weaker, fewer tools), and the uncensored cloud model (abliteration.ai Large v2: far
+    more capable than the local one and has every tool, but it can't see pictures, has no web search, and every
+    reply spends the user's prepaid abliteration.ai credit: about a cent each while the conversation is going,
+    about nine cents for the first one after a long break, as measured 2026-11-25). Only the uncensored cloud
+    model spends money, so switch to it only when the user asks for it: "uncensored" means the cloud model,
+    "local" or "offline" with it means the one on this PC. Fable 5.2 is the most capable and uses the
+    plan's limits fastest. Validated with a short test and applied after this turn; tell the user that, and
+    for the cloud model that it spends their credit.
 
     Args:
         model: The model name as the user said it; matched against the available models.
@@ -1751,7 +1757,20 @@ def switch_model(model: str) -> str:
     hint = ["codex"] if re.search(r"\b(codex|gpt|chatgpt|openai)\b", said) else ["claude_code"] if "claude" in said else []
     rank = {p: i for i, p in enumerate(dict.fromkeys([*hint, provider, *model_provider.PROVIDERS]))}
     flat = sorted(((p, m) for p, ms in snapshot["models"].items() for m in ms), key=lambda pm: rank.get(pm[0], 99))
-    if re.search(r"\b(local|offline|uncensored|unfiltered|ollama|abliterated)\b", said):
+    on_this_pc = re.search(r"\b(local|offline|ollama|qwen)\b", said)
+    cloud = snapshot["models"].get("uncensored") or []  # empty when no abliteration.ai key is saved
+    if not on_this_pc and re.search(r"\b(uncensored|unfiltered|abliteration|abliterated|glm|large v2)\b", said):
+        if cloud:
+            try:
+                model_provider.SELECTION.request({"provider": "uncensored", "model": cloud[0]})
+            except ValueError as error:
+                return str(error)
+            return ("Switching to the uncensored cloud model (abliteration.ai Large v2) once this turn finishes, "
+                    "after a quick validation. Every reply on it spends the prepaid abliteration.ai credit: about "
+                    "a cent each while we're talking, about nine cents for the first one after a long break. "
+                    "\"Go local\" is the free uncensored model on this PC.")
+        on_this_pc = True  # not set up, so "uncensored" still means the one on this PC, as it did before
+    if on_this_pc:
         local = snapshot["models"].get("local") or []  # listed with the uncensored default first
         if not local:
             return "No local model is available: the local model service isn't running or has no model installed."

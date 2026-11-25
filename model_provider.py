@@ -1,11 +1,14 @@
-"""Which brain talks: Claude or Codex on the owner's own plan, or a local model on this PC (local_brain.py).
-No provider here can bill an API."""
+"""Which brain talks: Claude or Codex on the owner's own plan, a local model on this PC (local_brain.py), or the
+uncensored cloud model (uncensored_brain.py).
+
+The first three can't bill an API. The uncensored cloud model is the exception the owner asked for on 2026-11-25:
+it spends their prepaid abliteration.ai credit on every reply, so it is only ever chosen by name."""
 import threading
 
 import preferences
 import privacy
 
-PROVIDERS = ('claude_code', 'codex', 'local')
+PROVIDERS = ('claude_code', 'codex', 'local', 'uncensored')
 DEFAULT = {'provider': 'claude_code', 'model': 'claude-opus-5-5'}
 SUBSCRIPTION_PROVIDERS = PROVIDERS  # every brain is a subscription brain now; kept for callers that ask
 
@@ -23,7 +26,9 @@ def catalog():
     except Exception:
         codex_models = []
     import local_brain
-    return {'claude_code': claude_code_brain.MODELS, 'codex': codex_models, 'local': local_brain.models()}
+    import uncensored_brain
+    return {'claude_code': claude_code_brain.MODELS, 'codex': codex_models, 'local': local_brain.models(),
+            'uncensored': uncensored_brain.models()}
 
 
 def text_history(messages):
@@ -94,14 +99,23 @@ class Selection:
                 raise
             except Exception:
                 raise ProviderError('The local model failed its test. Check that start-local-model.bat is running.') from None
+        elif config['provider'] == 'uncensored':
+            import uncensored_brain
+            try:
+                uncensored_brain.validate(config['model'])
+            except ProviderError:
+                raise
+            except Exception:
+                raise ProviderError('The uncensored cloud model failed its test.') from None
         else:
-            raise ProviderError('Choose Claude, Codex or the local model.')
+            raise ProviderError('Choose Claude, Codex, the local model or the uncensored cloud model.')
 
     def snapshot(self):
         with self.lock:
             return {'active': dict(self.active), 'pending': dict(self.pending) if self.pending else None,
                     'busy': self.busy, 'validating': self.validating, 'error': self.error,
-                    'ready': self.ready, 'credential': 'n/a', 'models': catalog(), 'subscription_only': True}
+                    'ready': self.ready, 'credential': 'n/a', 'models': catalog(),
+                    'subscription_only': self.active.get('provider') != 'uncensored'}
 
     def request(self, config):
         if not isinstance(config, dict) or set(config) != {'provider', 'model'}:

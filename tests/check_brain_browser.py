@@ -319,13 +319,16 @@ addEventListener('load', async () => {
 
     stage('model'); $('modelPill').click(); await wait(() => $('modelDialog').textContent.includes('Active: codex'), 'model status');
     const provider = $('modelDialog').querySelector('select');
-    assert([...provider.options].map(o => o.value).join() === 'claude_code,codex,local', 'the two plans and the local model are offered');
+    assert([...provider.options].map(o => o.value).join() === 'claude_code,codex,local,uncensored', 'the two plans, the local model and the uncensored cloud model are offered');
     assert(!/API credits until|Anthropic|OpenAI API/.test($('modelDialog').textContent), 'no paid or removed brains mentioned');
     assert(!$('modelPill').classList.contains('local'), 'a plan brain is not marked local');
     J.showModel('huihui_ai/qwen3.5-abliterated:9b', 'local');
     assert($('modelName').textContent === 'Local · qwen3.5' && $('modelPill').classList.contains('local'), 'the local brain is marked on the pill');
     J.showModel('gpt-6.1-terra', 'codex');
-    assert($('modelName').textContent === 'gpt-6.1-terra' && !$('modelPill').classList.contains('local'), 'and unmarked again');
+    J.showModel('abliterated-model-large-v2', 'uncensored');
+    assert($('modelName').textContent === 'Uncensored · Large v2' && $('modelPill').classList.contains('paid') && !$('modelPill').classList.contains('local'), 'the paid uncensored brain is marked on the pill');
+    J.showModel('gpt-6.1-terra', 'codex');
+    assert($('modelName').textContent === 'gpt-6.1-terra' && !$('modelPill').classList.contains('local') && !$('modelPill').classList.contains('paid'), 'and unmarked again');
     provider.value = 'claude_code'; provider.dispatchEvent(new Event('change'));
     assert($('modelDialog').querySelectorAll('select')[1].value === 'claude-opus-5-5', 'plan model listed');
     $('modelDialog').close();

@@ -252,10 +252,10 @@
   };
 
   /* ---------- Model ---------- */
-  const model = dialog('modelDialog', "JARVIS's brain", 'Pick the conversation model. Claude runs on your Claude plan and Codex on your ChatGPT plan; neither uses an API key or credits. Changes are validated with a short test and apply after the current turn. You can also say "Jarvis, switch your brain to …".', true);
+  const model = dialog('modelDialog', "JARVIS's brain", 'Pick the conversation model. Claude runs on your Claude plan and Codex on your ChatGPT plan; neither uses an API key or credits. The uncensored cloud model is the one paid choice: each reply spends your prepaid abliteration.ai credit. Changes are validated with a short test and apply after the current turn. You can also say "Jarvis, switch your brain to …".', true);
   const modelStatus = make('p', '', 'muted'), provider = make('select'), choice = make('select'), apply = make('button', 'Validate and apply', 'primary');
   modelStatus.setAttribute('role', 'status'); apply.type = 'button';
-  for (const [id, label] of [['claude_code', 'Claude / your Claude plan'], ['codex', 'Codex / your ChatGPT plan'], ['local', 'Local / uncensored, on this PC']]) { const o = make('option', label); o.value = id; provider.append(o); }
+  for (const [id, label] of [['claude_code', 'Claude / your Claude plan'], ['codex', 'Codex / your ChatGPT plan'], ['local', 'Local / uncensored, on this PC'], ['uncensored', 'Uncensored cloud / abliteration.ai, paid']]) { const o = make('option', label); o.value = id; provider.append(o); }
   const modelForm = make('div', null, 'form'); modelForm.append(make('label', 'Provider'), provider, make('label', 'Model'), choice, apply, modelStatus);
   model.body.append(modelForm);
   let modelData = null, modelBusy = false;
@@ -265,10 +265,11 @@
     'claude-fable-5-2': 'Fable 5.2 · most capable · uses plan limits fastest',
     'claude-sonnet-5-5': 'Sonnet 5.5 · smart, lighter on plan limits',
     'claude-haiku-5-5': 'Haiku 5.5 · fastest, lightest on plan limits',
+    'abliterated-model-large-v2': 'Large v2 · uncensored · spends your prepaid credit',
   };
   function choices() {
     const previous = choice.value; choice.replaceChildren();
-    const labels = provider.value === 'claude_code' ? PLAN_LABELS : {};
+    const labels = provider.value === 'local' ? {} : PLAN_LABELS;
     for (const id of modelData?.models?.[provider.value] || []) { const o = make('option', labels[id] || id); o.value = id; choice.append(o); }
     if ([...choice.options].some(o => o.value === previous)) choice.value = previous;
     apply.disabled = !modelData?.ready || !!modelData?.pending || modelData?.validating || !choice.value || modelBusy;
@@ -277,7 +278,7 @@
     modelData = value;
     if (first) { provider.value = value.active.provider; choices(); choice.value = value.active.model; } else choices();
     const pending = value.pending ? ` Pending: ${value.pending.model}${value.validating ? ' (validating…)' : ' (after this turn)'}.` : '';
-    modelStatus.textContent = `Active: ${value.active.provider} / ${value.active.model}.${pending} ${value.error || ''}` + (provider.value === 'claude_code' ? ' Uses your Claude plan through Claude Code. If the plan limit is reached, Jarvis says so and stops; he never falls back to API credits.' : provider.value === 'local' ? ' Runs on this PC through Ollama: free, offline and uncensored, but slower and weaker, with no web search or agents.' : ' Uses your ChatGPT plan through Codex. If the plan limit is reached, Jarvis says so and stops.');
+    modelStatus.textContent = `Active: ${value.active.provider} / ${value.active.model}.${pending} ${value.error || ''}` + (provider.value === 'claude_code' ? ' Uses your Claude plan through Claude Code. If the plan limit is reached, Jarvis says so and stops; he never falls back to API credits.' : provider.value === 'local' ? ' Runs on this PC through Ollama: free, offline and uncensored, but slower and weaker, with no web search or agents.' : provider.value === 'uncensored' ? ' Runs on abliteration.ai: uncensored and capable, with every tool, but each reply spends your prepaid credit, it cannot see pictures and it has no web search.' : ' Uses your ChatGPT plan through Codex. If the plan limit is reached, Jarvis says so and stops.');
     if (J.showModel) J.showModel(value.active.model, value.active.provider); else el('modelName').textContent = value.active.model;
   }
   async function refreshModel(first) {
