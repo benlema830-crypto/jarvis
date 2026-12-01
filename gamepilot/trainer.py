@@ -9,8 +9,10 @@ first 28-minute recording, see README.md):
 - A network trained from the pixels up memorised the recording and was at a coin flip on driving it had not seen.
   So the picture is read by a vision model that is never trained here (drivenet.Eyes) and only a small head is.
 - Every picture is also used mirrored, with the steering reversed: twice the driving, and no left or right habit.
-- Only frames where the owner was on the gas or the brake count, so walking and menus are left out. Steering is
-  not learned from moments where the brake is down (reversing turns the wheel the other way).
+- Only driving counts, so walking and menus are left out: he is on the gas or the brake, or between two presses
+  no more than four seconds apart (coasting into a corner is driving; the PC sees his triggers as only on or
+  off, so easing off reads as letting go). Steering is not learned from moments where the brake is down
+  (reversing turns the wheel the other way).
 - The honest score: the recording is cut into one-minute blocks, and five times over a fifth of the blocks is
   held back, the model is trained on the rest, and it is scored on the held-back fifth. Every minute is scored
   once by a model that never saw it. The model that is saved is then trained on everything.
@@ -42,6 +44,7 @@ HZ = 20                  # frames a second in a recording
 STEP = 4                 # frames in one 0.2 s step of the steering target
 FUTURE = HORIZON * STEP  # how far past a frame its targets reach
 BEFORE, AFTER = 5, 4     # he must also be driving this many frames before and after, so getting in and out is left out
+COAST = 4 * HZ           # off the gas and brake for up to this long between two presses still counts as driving
 BLOCK = 60 * HZ          # held-back parts are whole minutes: neighbouring frames are near copies of each other
 FOLDS = 5
 EPOCHS, BATCH, RATE, DECAY = 8, 256, 1e-3, 0.05
@@ -74,14 +77,26 @@ def read_actions(folder: pathlib.Path) -> dict:
 
 
 def driving_indices(t: np.ndarray, lt: np.ndarray, rt: np.ndarray) -> np.ndarray:
-    """Frames to learn from: on the gas or brake now and a moment before and after, with no pause in between."""
+    """Frames to learn from: driving now and a moment before and after, with no pause in the recording between.
+
+    Driving is: on the gas or brake, or coasting between two presses at most COAST apart. In the second recording
+    (2026-11-30, careful driving) half of the time on the road was off the gas, in 790 short lift-offs; gaps over
+    eight seconds were the petrol station and a crash, and in the first recording gaps of four to eight were
+    mostly the map and getting out. So four seconds.
+    """
     n = len(t)
     if n <= BEFORE + FUTURE:
         return np.zeros(0, np.int64)
     part = np.concatenate([[0], np.cumsum(np.diff(t) > 4 / HZ)])   # a gap in time (F10, another window) starts a new part
     on = (rt > 0.1) | (lt > 0.1)
+    frame = np.arange(n)
+    before = np.maximum.accumulate(np.where(on, frame, -1))                     # the last press at or before each frame
+    after = np.minimum.accumulate(np.where(on, frame, n)[::-1])[::-1]           # the next press at or after it
+    pressed = (before >= 0) & (after < n)
+    b, a = np.clip(before, 0, n - 1), np.clip(after, 0, n - 1)
+    driving = pressed & (a - b <= COAST) & (part[b] == part[a])
     i = np.arange(BEFORE, n - FUTURE)
-    return i[on[i] & on[i - BEFORE] & on[i + AFTER] & (part[i - BEFORE] == part[i + FUTURE])]
+    return i[driving[i] & driving[i - BEFORE] & driving[i + AFTER] & (part[i - BEFORE] == part[i + FUTURE])]
 
 
 def targets(lx: np.ndarray, lt: np.ndarray, rt: np.ndarray, idx: np.ndarray) -> np.ndarray:

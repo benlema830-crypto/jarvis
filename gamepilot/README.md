@@ -105,8 +105,9 @@ How it is built (`drivenet.py` holds everything the trainer and the pilot must s
 - **The target is the average stick over the next 0.4 s**, not the stick at one instant: the owner steers in taps
   (half of them 0.2 s or shorter). Four more 0.2 s steps out to one second are learned alongside as practice.
 - **Every picture is also used mirrored** with the steering reversed.
-- **Only driving counts**: on the gas or brake, and still so a quarter second before and a fifth after. Steering is
-  not learned from moments with the brake down. A pause in the recording (F10) is never bridged.
+- **Only driving counts**: on the gas or brake, or coasting between two presses at most four seconds apart, and
+  still so a quarter second before and a fifth after. Steering is not learned from moments with the brake down.
+  A pause in the recording (F10) is never bridged.
 - **The game picture is found, not assumed.** The browser's toolbar and the black bars never change and the game
   does, so the picture is the part of the frame that varies (`find_picture`). The pilot starts from where it was
   in the latest recording and moves it when the window is resized (noticed after about 50 s in a simulation).
@@ -147,3 +148,32 @@ What the numbers do not say:
 Disk: the cache of read pictures in `data/gamepilot/cache` takes about 1.4 GB per half hour of recording and can
 be deleted at any time (the next training reads the pictures again). The first small network is kept as
 `data/gamepilot/models/drive-v1-20261130.pt`; nothing loads it.
+
+## Second recording (2026-11-30, 19:44, 23 minutes of careful driving)
+
+- The first rule for "driving" (on the gas or brake) kept only 7.9 of its 23 minutes. This PC sees the owner's
+  triggers as fully on or off, never in between, and careful driving means lifting off: 790 lift-offs, three
+  quarters of them under a second. Coasting between two presses up to four seconds apart now counts
+  (`trainer.COAST`). Gaps over eight seconds were the petrol station and a crash; in the first recording gaps of
+  four to eight seconds were mostly the map and getting out of the car.
+- Driving that counts: 23.1 minutes of the first recording and 20.5 of the second, 43.6 in all.
+- New model, held-back driving from both recordings: turn direction right 79% (75% to 83% over the five parts),
+  21% of the steering explained, turning 42% as hard as the owner on firm turns. Still a narrow pass (20% needed).
+- The headline looks like the old one (78%, 22%) because the test changed: it now includes coasting and the careful
+  recording. On the same held-back frames from both recordings:
+
+| Trained on | Turn direction right | Steering explained |
+| --- | --- | --- |
+| First recording, on the gas only (the model before this one) | 75% | 11% |
+| Both recordings, on the gas only | 77% | 18% |
+| Both recordings, with coasting (what is saved) | 79% | 21% |
+
+- The model before this one did not carry over to careful driving at all: on the second recording's frames it was
+  worse than always doing the average (minus 5%). The new one explains 21% to 23% there.
+- Trained on one whole recording and tested on the other: first to second 76% direction and 3% explained, second
+  to first 76% and 15%. The two drives differ (firm turns on 45% of frames in the first, 33% in the second; gas
+  held 81% of the time against 50%), so a third recording should be like the second.
+- Telling a braking moment apart dropped from 81% to 72% once coasting was included. The pilot does not use the
+  brake output.
+- In the second recording a small dark panel sat over the right middle of the game picture the whole time (in the
+  first it was at the bottom right, over the black bar). The model has seen it both ways.

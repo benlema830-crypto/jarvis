@@ -12,7 +12,7 @@ import torch
 from . import trainer
 from .drivenet import CHANNELS, DEPLOY, GRID, HORIZON, Head, drive, find_picture
 from .policy import FORMAT, GOOD_ENOUGH, may_drive
-from .trainer import AFTER, BEFORE, BLOCK, FUTURE, HZ, STEP, Session, driving_indices, fold_masks, score, targets
+from .trainer import AFTER, BEFORE, BLOCK, COAST, FUTURE, HZ, STEP, Session, driving_indices, fold_masks, score, targets
 
 
 def clock(n: int) -> np.ndarray:
@@ -21,17 +21,46 @@ def clock(n: int) -> np.ndarray:
 
 class DrivingFrames(unittest.TestCase):
     def test_only_frames_on_the_gas_or_brake_with_room_either_side(self):
-        n = 400
+        n = 600
         rt, lt = np.zeros(n), np.zeros(n)
         rt[100:200] = 1.0          # on the gas
-        lt[250:300] = 1.0          # on the brake
+        lt[400:450] = 1.0          # on the brake, ten seconds later: he was out of the car in between
         idx = driving_indices(clock(n), lt, rt)
-        self.assertTrue(set(idx) <= set(range(100, 200)) | set(range(250, 300)))
+        self.assertTrue(set(idx) <= set(range(100, 200)) | set(range(400, 450)))
         self.assertIn(150, idx)
-        self.assertIn(270, idx)
+        self.assertIn(420, idx)
         self.assertEqual(idx.min(), 100 + BEFORE)       # he must already have been driving a moment before
         self.assertNotIn(200 - AFTER, idx)              # and still be driving a moment after
         self.assertLess(idx.max(), n - FUTURE)
+
+    def test_coasting_between_two_presses_is_driving(self):
+        n = 600
+        rt = np.zeros(n)
+        rt[100:200] = 1.0
+        rt[199 + COAST:400] = 1.0  # off the gas for just under four seconds, then back on
+        idx = driving_indices(clock(n), np.zeros(n), rt)
+        self.assertIn(240, idx)
+        self.assertEqual(set(range(100 + BEFORE, 400 - AFTER)), set(idx))
+
+    def test_a_longer_time_off_the_gas_is_not(self):
+        n = 600
+        rt = np.zeros(n)
+        rt[100:200] = 1.0
+        rt[201 + COAST:400] = 1.0  # just over four seconds
+        idx = driving_indices(clock(n), np.zeros(n), rt)
+        self.assertFalse(set(idx) & set(range(200, 201 + COAST)))
+        self.assertIn(150, idx)
+        self.assertIn(350, idx)
+
+    def test_coasting_never_bridges_a_pause(self):
+        n = 600
+        t = clock(n)
+        t[230:] += 30.0            # F10 while off the gas
+        rt = np.zeros(n)
+        rt[100:200] = 1.0
+        rt[250:400] = 1.0
+        idx = driving_indices(t, np.zeros(n), rt)
+        self.assertFalse(set(idx) & set(range(200, 250)))
 
     def test_a_pause_in_the_recording_is_not_bridged(self):
         n = 400
