@@ -28,7 +28,7 @@ import cv2
 import numpy as np
 import win32api
 
-from . import capture, minimap, strategist, xinput
+from . import capture, minimap, strategist, traffic, xinput
 from . import director as director_mod
 from .pad import BUTTONS
 from .picture import RECORD_SIZE, PictureWatch
@@ -86,7 +86,8 @@ def parse_intent(text: str) -> Intent:
 
 class Pilot:
     def __init__(self, goal: str, title: str, dry: bool, width: int, coach: bool = True, model: bool = False,
-                 play_seconds: float | None = None, paused: bool = False, follow: bool = True, record: bool = True) -> None:
+                 play_seconds: float | None = None, paused: bool = False, follow: bool = True, record: bool = True,
+                 see_traffic: bool = True) -> None:
         self.goal, self.title, self.dry, self.width = goal, title, dry, width
         self.intent = Intent(seconds=0.0)
         self.frame: np.ndarray | None = None
@@ -104,8 +105,11 @@ class Pilot:
         self.use_minimap, self.use_record, self.route_seconds = follow, record, 0.0
         # what the hands did on their last beat, for the flight recorder
         self.out = {"live": 0, "by": "", "lx": 0.0, "rt": 0.0, "lt": 0.0, "seen": 0, "angle": 0.0, "bend": 0.0, "off": 0.0,
-                    "heading": 0.0, "arrow": 0}
+                    "heading": 0.0, "arrow": 0, "t_brake": 0.0, "t_gas": 1.0, "t_near": 99.0, "t_what": ""}
         self.map_now: np.ndarray | None = None   # the minimap as last cut out, full size, for the flight recorder
+        self.watch = PictureWatch()              # where the game picture is in the window
+        self.use_traffic, self.traffic, self.traffic_seconds = see_traffic, traffic.Traffic(), 0.0
+        self.traffic_log = None
         self.stuck = 0
         self.in_front = False
         self.moving_since = time.perf_counter()   # when he last took the controller, or finished backing out
@@ -147,6 +151,8 @@ class Pilot:
             self._last_small = small
             if time.perf_counter() - self.moving_since < SETTLE or self.out["live"] == 0:
                 self.stuck = 0   # still pulling away, or not holding the controller at all
+            if self.out["t_gas"] < 0.2:
+                self.stuck = 0   # standing still on purpose: something is in the way
             # Reflex: that many choices in a row with no movement means he is against something. Back out, turning
             # the opposite way to the last steer, without waiting for the model (it kept pushing forward).
             if self.stuck >= STUCK_CHOICES and self.intent.situation == "driving":
@@ -223,7 +229,7 @@ class Pilot:
                 self.pad = Pad()
                 self.virtual_slots = {s for s in xinput.connected() if s not in before}
         self.policy = None
-        watch = PictureWatch()
+        watch = self.watch
         follower = minimap.Follower() if self.use_minimap else None
         if self.use_model:
             from .policy import DrivePolicy
@@ -264,7 +270,7 @@ class Pilot:
             if frame is not None:
                 self.status = ("paused" if self.paused else "you have the controller" if now < self.takeover_until
                                else "the stream window is not in front" if not getattr(self, "in_front", False) else "playing")
-            lx, rt = it.lx, it.rt
+            lx, rt, lt = it.lx, it.rt, it.lt
             if live:
                 self.played += tick
                 if self.play_seconds and self.played >= self.play_seconds:
@@ -283,13 +289,23 @@ class Pilot:
                 self.model_steer = steer
                 self.model_seconds += tick
             rt = min(rt, self.max_gas)
-            self.out = {"live": int(live), "by": by, "lx": lx if live else 0.0, "rt": rt if live else 0.0, "lt": it.lt if live else 0.0,
+            # Traffic has the last word on speed: less gas, or the brake, for whatever is in the car's way.
+            seen = self.traffic
+            fresh = now - seen.at < 0.6
+            if forward and fresh:
+                rt *= seen.gas
+                if seen.brake > 0:
+                    lt, rt = max(lt, seen.brake), 0.0
+                    self.traffic_seconds += tick
+            self.out = {"live": int(live), "by": by, "lx": lx if live else 0.0, "rt": rt if live else 0.0, "lt": lt if live else 0.0,
+                        "t_brake": seen.brake if fresh else 0.0, "t_gas": seen.gas if fresh else 1.0,
+                        "t_near": seen.near if fresh else 99.0, "t_what": seen.what if fresh else "",
                         "seen": int(bool(reading and reading.seen)), "angle": reading.angle if reading else 0.0,
                         "bend": reading.bend if reading else 0.0, "off": reading.off if reading else 0.0,
                         "heading": reading.heading if reading else 0.0, "arrow": int(bool(reading and reading.arrow))}
             if self.pad:
                 if live:
-                    self.pad.set(lx=lx, ly=it.ly, rx=it.rx, ry=it.ry, lt=it.lt, rt=rt, buttons=it.hold)
+                    self.pad.set(lx=lx, ly=it.ly, rx=it.rx, ry=it.ry, lt=lt, rt=rt, buttons=it.hold)
                     if it.tap and done_taps is not it:
                         done_taps = it
                         for name in it.tap:
@@ -299,6 +315,40 @@ class Pilot:
             time.sleep(1 / 30)
         if self.pad:
             self.pad.neutral()
+
+    # --- traffic ------------------------------------------------------------------------------
+    def seeing(self) -> None:
+        """Look for vehicles and people in the game picture, about fifteen times a second, and keep what they
+        call for in self.traffic. The hands apply it."""
+        try:
+            eyes = traffic.Eyes()
+        except Exception as e:   # no detector: say so and drive without (the director still looks, twice a second)
+            print(f"traffic: the detector could not be loaded ({e}); driving without it", flush=True)
+            return
+        print("traffic: watching for vehicles and people", flush=True)
+        steady = traffic.Steady()
+        while self.running:
+            frame = self.frame
+            if frame is None or not self.in_front or not self.watch.sure:
+                time.sleep(0.05)
+                continue
+            t0 = time.perf_counter()
+            picture = self.watch.cut(frame)
+            if picture.shape[1] > 960:   # the detector works at 640 wide anyway; shrinking here is quicker
+                picture = cv2.resize(picture, (960, round(picture.shape[0] * 960 / picture.shape[1])), interpolation=cv2.INTER_AREA)
+            things = eyes.see(picture)
+            if self.out["arrow"] and abs(self.out["heading"]) > 0.6:
+                # The camera is not behind the car, so "ahead" is not up the picture and nothing can be judged
+                # to be in the way. Go gently until it swings back.
+                seen = traffic.Traffic(gas=0.5, things=things)
+            else:
+                seen = traffic.judge(things, self.out["lx"])
+            self.traffic = steady.take(seen, time.perf_counter())
+            if self.traffic_log:
+                self.traffic_log.write(json.dumps({"t": round(time.time(), 3), "near": round(seen.near, 2), "what": seen.what, "brake": round(seen.brake, 2),
+                                                   "gas": round(seen.gas, 2), "things": [[t.kind, round(t.sure, 2), round(t.x0, 3), round(t.y0, 3), round(t.x1, 3),
+                                                                                         round(t.y1, 3), round(t.near, 2), int(t.in_way)] for t in things]}) + "\n")
+            time.sleep(max(0.0, 1 / 15 - (time.perf_counter() - t0)))
 
     # --- flight recorder ----------------------------------------------------------------------
     def recording(self) -> None:
@@ -310,11 +360,12 @@ class Pilot:
         folder = DATA / "runs" / time.strftime("%Y%m%d-%H%M%S")
         (folder / "frames").mkdir(parents=True)
         (folder / "maps").mkdir()
+        self.traffic_log = (folder / "traffic.jsonl").open("w", encoding="utf-8")   # every look of the traffic watch, with its boxes
         n, idle_since, nxt = 0, time.perf_counter(), time.perf_counter()
         with (folder / "actions.csv").open("w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["t", "frame", "lx", "ly", "rx", "ry", "lt", "rt", "buttons", "live", "by", "out_lx", "out_rt", "out_lt",
-                        "seen", "angle", "bend", "off", "situation", "stuck", "paused", "heading", "arrow"])
+                        "seen", "angle", "bend", "off", "situation", "stuck", "paused", "heading", "arrow", "t_brake", "t_gas", "t_near", "t_what"])
             while self.running:
                 nxt = max(nxt + 1 / 20, time.perf_counter() - 0.5)
                 time.sleep(max(0.0, nxt - time.perf_counter()))
@@ -335,10 +386,12 @@ class Pilot:
                 w.writerow([f"{time.time():.3f}", name] + [f"{o.get(k, 0.0):.3f}" for k in ("lx", "ly", "rx", "ry", "lt", "rt")] + [o.get("buttons", 0),
                            out["live"], out["by"], f"{out['lx']:.3f}", f"{out['rt']:.3f}", f"{out['lt']:.3f}", out["seen"], f"{out['angle']:.3f}",
                            f"{out['bend']:.3f}", f"{out['off']:.1f}", self.intent.situation, self.stuck, int(self.paused),
-                           f"{out['heading']:.3f}", out["arrow"]])
+                           f"{out['heading']:.3f}", out["arrow"], f"{out['t_brake']:.2f}", f"{out['t_gas']:.2f}", f"{out['t_near']:.1f}", out["t_what"]])
                 n += 1
                 if n % 100 == 0:
                     f.flush()
+        log, self.traffic_log = self.traffic_log, None
+        log.close()
         print(f"flight recorder: {n} frames in {folder}", flush=True)
 
     # --- remote control ---------------------------------------------------------------------
@@ -361,7 +414,8 @@ class Pilot:
                 self._send({"status": pilot.status, "goal": pilot.goal, "paused": pilot.paused,
                             "decisions": pilot.decisions, "last": pilot.history[-1] if pilot.history else "",
                             "played_s": round(pilot.played, 1), "model_s": round(pilot.model_seconds, 1),
-                            "route_s": round(pilot.route_seconds, 1), "by": pilot.out["by"], "route_seen": pilot.out["seen"]})
+                            "route_s": round(pilot.route_seconds, 1), "by": pilot.out["by"], "route_seen": pilot.out["seen"],
+                            "traffic": {"near": round(pilot.out["t_near"], 1), "what": pilot.out["t_what"], "brake": round(pilot.out["t_brake"], 2)}})
 
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
@@ -387,6 +441,8 @@ class Pilot:
             threading.Thread(target=fn, daemon=True).start()
         if self.use_coach:
             threading.Thread(target=self.coaching, args=(self.coach_every,), daemon=True).start()
+        if self.use_traffic:
+            threading.Thread(target=self.seeing, daemon=True).start()
         recorder = threading.Thread(target=self.recording) if self.use_record else None
         if recorder:
             recorder.start()
@@ -406,7 +462,7 @@ class Pilot:
                 recorder.join(timeout=3)
             self.log.close()
             print(f"ended after {self.decisions} decisions and {self.played:.0f}s of play: {self.route_seconds:.0f}s steered by the route "
-                  f"line, {self.model_seconds:.0f}s by the driving model; last status: {self.status}")
+                  f"line, {self.model_seconds:.0f}s by the driving model, {self.traffic_seconds:.0f}s on the brake for traffic; last status: {self.status}")
 
 
 def main() -> int:
@@ -422,12 +478,13 @@ def main() -> int:
     ap.add_argument("--no-minimap", action="store_true", help="do not steer by the route line on the minimap")
     ap.add_argument("--max-gas", type=float, default=1.0, help="never press the gas further than this (0..1)")
     ap.add_argument("--no-record", action="store_true", help="no flight recorder (data/gamepilot/runs)")
+    ap.add_argument("--no-traffic", action="store_true", help="do not watch for vehicles and people")
     ap.add_argument("--no-coach", action="store_true", help="the fast director only, no Claude coach")
     ap.add_argument("--model", action="store_true", help="let the trained driving model steer (it failed its first live run "
                     "on 2026-11-30: off unless asked for)")
     a = ap.parse_args()
     pilot = Pilot(a.goal, a.title, a.dry, a.width, coach=not a.no_coach, model=a.model, play_seconds=a.play_seconds,
-                  paused=a.start_paused, follow=not a.no_minimap, record=not a.no_record)
+                  paused=a.start_paused, follow=not a.no_minimap, record=not a.no_record, see_traffic=not a.no_traffic)
     pilot.max_gas = max(0.0, min(1.0, a.max_gas))
     pilot.run(a.port, a.seconds)
     return 0

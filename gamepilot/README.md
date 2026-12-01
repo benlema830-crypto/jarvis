@@ -275,3 +275,41 @@ The pilot never took the wheel, and the flight recorder (`data/gamepilot/runs/20
   worst error about 2 degrees, never the wrong corner. A recorded frame is too small to show the triangle (under
   two pixels), so there the car is taken to point up the map.
 - The flight recorder also keeps the minimap at full size ten times a second (`maps/`), and the arrow reading.
+
+## Traffic (built 2026-11-30, late; not driven live yet)
+
+The route follower steers but is blind to everything on the road. `traffic.py` sees vehicles and people and takes
+the gas away or brakes for whatever is in the car's way. On unless `--no-traffic`.
+
+- **Seeing**: a YOLO11 medium detector (Ultralytics, AGPL-3.0, trained on everyday photographs, 40 MB, fetched once
+  into `data/gamepilot/models`). GTA VI looks enough like photographs that it finds the game's cars, trucks, buses,
+  motorbikes, bicycles and people. 8 ms a frame; the pilot looks 15 times a second.
+- **Setup**: `gamepilot\.venv` gained `torchvision 0.26.0+cu128` (from the PyTorch cu128 index, to match the
+  installed torch) and `ultralytics 8.4.224`, both installed with `--no-deps` so nothing replaced torch or OpenCV,
+  plus `pyyaml tqdm requests psutil py-cpuinfo`. Its usage reports are switched off and it is told never to
+  install packages by itself.
+- **Which is the player's car**: with the camera behind it, it sits at x 38.5% to 61.5%, y 52.5% to 82% of the
+  picture (median over 26,000 recorded driving frames; found in 93% and 97% of them). The detector often boxes it
+  twice; every box on that spot is the player's.
+- **How near**: against the player's own car. 1 = level with it, 2 = twice as far from the camera. From where a
+  thing stands on the road (the horizon is at 42.5% down) and from how tall it looks, whichever says nearer. A
+  vehicle whose wheels are hidden behind the player's car is judged by its width instead.
+- **In the way**: a strip 1.25 car widths wide running up the picture from the car, narrowing with distance and
+  bending with the steering. Oncoming and parked vehicles fall outside it.
+- **What it does**: nearer than 2.3 full brake; up to 3.4 no gas and some brake; up to 5.5 little gas. A call
+  stays in force for half a second after the thing was last seen, because the detector misses a frame now and then.
+- When the minimap arrow says the camera is not behind the car, nothing can be judged to be ahead: half gas, no braking.
+- Standing behind traffic is not "stuck": the backing-out reflex is held off while traffic has the gas at zero.
+
+Checked without the game:
+
+- 15 tests on boxes (`python -m unittest gamepilot.test_traffic`).
+- By eye on 24 recorded frames where it would brake or ease off: cars ahead in the lane, a pickup crossing, a
+  pedestrian in the road, lorries ahead at junctions; parked and oncoming vehicles left alone.
+- Against the owner: in the first recording he slowed within a second on 48% of the frames where it would brake
+  fully, against 19% when nothing was in the way; in the second 67% against 50%. He drives closer to things than
+  the rule allows, which is the intention.
+- Through the pilot's control loop on recorded driving: brake sent on 23% and 17% of two stretches in traffic.
+
+What it does not do: steer around anything (behind a stopped vehicle it waits), know the car's speed (the
+distances are fixed, tuned for the low gas of the first tries), or read traffic lights and stop signs.
