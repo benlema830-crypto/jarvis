@@ -25,13 +25,20 @@ import cv2
 import numpy as np
 import win32api
 
-from . import capture, strategist, xinput
+from . import capture, minimap, strategist, xinput
 from . import director as director_mod
 from .pad import BUTTONS
+from .picture import RECORD_SIZE, PictureWatch
 
 DATA = pathlib.Path(__file__).resolve().parent.parent / "data" / "gamepilot"
 VK_F10, VK_F12 = 0x79, 0x7B
 MAX_HOLD = 1.5  # seconds the hands will hold one decision without a newer one
+# "Stuck" is: he chose to move and the picture stayed the same. The backing-out reflex needs that this many choices
+# in a row (about 3 s), and nothing counts in the first seconds after he takes the controller or after a reflex.
+# With 3 choices and no settling time, the first live run (2026-11-30) rocked back and forth on the spot for 14 s:
+# a car pulling away from a standstill looks stuck for the first second and a half, and so does one that has just
+# been thrown into reverse.
+STUCK_CHOICES, SETTLE = 6, 3.0
 
 
 @dataclass
@@ -75,7 +82,7 @@ def parse_intent(text: str) -> Intent:
 
 class Pilot:
     def __init__(self, goal: str, title: str, dry: bool, width: int, coach: bool = True, model: bool = False,
-                 play_seconds: float | None = None, paused: bool = False) -> None:
+                 play_seconds: float | None = None, paused: bool = False, follow: bool = True, record: bool = True) -> None:
         self.goal, self.title, self.dry, self.width = goal, title, dry, width
         self.intent = Intent(seconds=0.0)
         self.frame: np.ndarray | None = None
@@ -90,8 +97,13 @@ class Pilot:
         self.use_coach, self.coach_every = coach, 20.0
         self.use_model = model
         self.play_seconds, self.played, self.model_seconds, self.model_steer = play_seconds, 0.0, 0.0, 0.0
+        self.use_minimap, self.use_record, self.route_seconds = follow, record, 0.0
+        # what the hands did on their last beat, for the flight recorder
+        self.out = {"live": 0, "by": "", "lx": 0.0, "rt": 0.0, "lt": 0.0, "seen": 0, "angle": 0.0, "bend": 0.0, "off": 0.0}
         self.stuck = 0
         self.in_front = False
+        self.moving_since = time.perf_counter()   # when he last took the controller, or finished backing out
+        self.max_gas = 1.0
         self._last_small: np.ndarray | None = None
         self._last_moving = False
         DATA.mkdir(parents=True, exist_ok=True)
@@ -127,15 +139,18 @@ class Pilot:
             else:
                 self.stuck = 0
             self._last_small = small
-            # Reflex: three choices in a row with no movement means he is against something. Back out, turning
+            if time.perf_counter() - self.moving_since < SETTLE or self.out["live"] == 0:
+                self.stuck = 0   # still pulling away, or not holding the controller at all
+            # Reflex: that many choices in a row with no movement means he is against something. Back out, turning
             # the opposite way to the last steer, without waiting for the model (it kept pushing forward).
-            if self.stuck >= 3 and self.intent.situation == "driving":
+            if self.stuck >= STUCK_CHOICES and self.intent.situation == "driving":
                 steer = -0.6 if self.intent.lx > 0.1 else 0.6 if self.intent.lx < -0.1 else 0.0
                 self.intent = Intent(lx=steer, lt=1.0, seconds=1.5, situation="driving", why="backing out")
                 self.history.append("[driving] RECOVERY: reversed for 1.5s because the car was stuck against something")
                 print("REFLEX: backing out", flush=True)
                 time.sleep(1.6)
                 self.stuck, self._last_small, self._last_moving = 0, None, False
+                self.moving_since = time.perf_counter()
                 continue
             try:
                 choice, t = director_mod.decide(frame, self.goal, self.history, self.coach, self.stuck, self.width)
@@ -152,7 +167,8 @@ class Pilot:
             self.history.append(line)
             self.log.write(json.dumps({"t": time.time(), "think_s": round(t["total"], 3), "stuck": self.stuck,
                                        "coach": self.coach, "decision": line, "played_s": round(self.played, 1),
-                                       "model_s": round(self.model_seconds, 1), "model_steer": round(self.model_steer, 2)}) + "\n")
+                                       "model_s": round(self.model_seconds, 1), "model_steer": round(self.model_steer, 2),
+                                       "route_s": round(self.route_seconds, 1), "by": self.out["by"], "out_lx": round(self.out["lx"], 2)}) + "\n")
             self.log.flush()
             if self.decisions % 20 == 1:  # a picture now and then, to review how he played
                 cv2.imwrite(str(DATA / f"frame-{int(time.time())}.jpg"), cv2.resize(frame, (960, 540)), [cv2.IMWRITE_JPEG_QUALITY, 80])
@@ -201,12 +217,14 @@ class Pilot:
                 self.pad = Pad()
                 self.virtual_slots = {s for s in xinput.connected() if s not in before}
         self.policy = None
+        watch = PictureWatch()
+        follower = minimap.Follower() if self.use_minimap else None
         if self.use_model:
             from .policy import DrivePolicy
 
             if DrivePolicy.available():
-                self.policy = DrivePolicy()
-                print("driving model loaded: it steers while he drives", flush=True)
+                self.policy = DrivePolicy(watch)
+                print("driving model loaded: it steers while he drives and no route is set", flush=True)
         done_taps: Intent | None = None
         keys = {VK_F10: False, VK_F12: False}
         last = time.perf_counter()
@@ -224,9 +242,17 @@ class Pilot:
             if self.owner_playing():
                 self.takeover_until = now + 3.0
             it = self.intent
-            live = (not self.paused and now >= self.takeover_until and self.frame is not None
+            frame = self.frame
+            live = (not self.paused and now >= self.takeover_until and frame is not None
                     and getattr(self, "in_front", False) and now - it.born < it.seconds)
-            if self.frame is not None:
+            reading = None
+            if frame is not None:
+                watch.update(frame, now)
+                if follower:  # read the route on every beat, also while the owner drives: the flight recorder keeps it
+                    reading = follower.act(watch.cut(frame), now)
+            if live and not self.out["live"]:
+                self.moving_since = now   # he has just taken the controller
+            if frame is not None:
                 self.status = ("paused" if self.paused else "you have the controller" if now < self.takeover_until
                                else "the stream window is not in front" if not getattr(self, "in_front", False) else "playing")
             lx, rt = it.lx, it.rt
@@ -234,13 +260,23 @@ class Pilot:
                 self.played += tick
                 if self.play_seconds and self.played >= self.play_seconds:
                     self.running = False
-            # The trained model steers while he is driving forward; the director only sets how fast he may go
-            # (its gas value is the ceiling) and still owns braking, reversing and everything on foot.
-            if live and self.policy and it.situation == "driving" and it.lt == 0 and it.why != "backing out":
-                steer, gas, _brake = self.policy.act(self.frame)
-                lx, rt = steer, min(max(gas, 0.25), it.rt) if it.rt > 0 else 0.0
+            # While he drives forward the steering comes from the route line on the minimap when there is one,
+            # else from the trained model when that is switched on, else from the director. The director always
+            # sets how fast he may go (its gas value is the ceiling) and owns braking, reversing and being on foot.
+            forward = live and it.situation == "driving" and it.lt == 0 and it.why != "backing out"
+            by = "director" if live else ""
+            if forward and reading is not None and reading.seen:
+                lx, rt, by = reading.steer, it.rt * minimap.throttle(reading), "route"
+                self.route_seconds += tick
+            elif forward and self.policy:
+                steer, gas, _brake = self.policy.act(frame)
+                lx, rt, by = steer, min(max(gas, 0.25), it.rt) if it.rt > 0 else 0.0, "model"
                 self.model_steer = steer
                 self.model_seconds += tick
+            rt = min(rt, self.max_gas)
+            self.out = {"live": int(live), "by": by, "lx": lx if live else 0.0, "rt": rt if live else 0.0, "lt": it.lt if live else 0.0,
+                        "seen": int(bool(reading and reading.seen)), "angle": reading.angle if reading else 0.0,
+                        "bend": reading.bend if reading else 0.0, "off": reading.off if reading else 0.0}
             if self.pad:
                 if live:
                     self.pad.set(lx=lx, ly=it.ly, rx=it.rx, ry=it.ry, lt=it.lt, rt=rt, buttons=it.hold)
@@ -253,6 +289,43 @@ class Pilot:
             time.sleep(1 / 30)
         if self.pad:
             self.pad.neutral()
+
+    # --- flight recorder ----------------------------------------------------------------------
+    def recording(self) -> None:
+        """Everything about a run, 20 times a second, so it can be looked at afterwards: the picture, the owner's
+        controller, and what the pilot did and why. Same layout as recorder.py (the trainer can read it), with
+        the pilot's columns added. In data/gamepilot/runs/<time>."""
+        import csv
+
+        folder = DATA / "runs" / time.strftime("%Y%m%d-%H%M%S")
+        (folder / "frames").mkdir(parents=True)
+        n, idle_since, nxt = 0, time.perf_counter(), time.perf_counter()
+        with (folder / "actions.csv").open("w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["t", "frame", "lx", "ly", "rx", "ry", "lt", "rt", "buttons", "live", "by", "out_lx", "out_rt", "out_lt",
+                        "seen", "angle", "bend", "off", "situation", "stuck", "paused"])
+            while self.running:
+                nxt = max(nxt + 1 / 20, time.perf_counter() - 0.5)
+                time.sleep(max(0.0, nxt - time.perf_counter()))
+                frame = self.frame
+                if frame is None or not self.in_front:
+                    continue
+                owner = next((s for s in (xinput.read(slot) for slot in xinput.connected() if slot not in self.virtual_slots) if s), None)
+                now = time.perf_counter()
+                if not self.paused or (owner and (owner["buttons"] or max(abs(owner["lx"]), owner["lt"], owner["rt"]) > 0.25)):
+                    idle_since = now
+                if now - idle_since > 5.0:   # paused and nobody driving: nothing worth keeping
+                    continue
+                name = f"{n:07d}.jpg"
+                cv2.imwrite(str(folder / "frames" / name), cv2.resize(frame, RECORD_SIZE, interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 85])
+                o, out = owner or {}, self.out
+                w.writerow([f"{time.time():.3f}", name] + [f"{o.get(k, 0.0):.3f}" for k in ("lx", "ly", "rx", "ry", "lt", "rt")] + [o.get("buttons", 0),
+                           out["live"], out["by"], f"{out['lx']:.3f}", f"{out['rt']:.3f}", f"{out['lt']:.3f}", out["seen"], f"{out['angle']:.3f}",
+                           f"{out['bend']:.3f}", f"{out['off']:.1f}", self.intent.situation, self.stuck, int(self.paused)])
+                n += 1
+                if n % 100 == 0:
+                    f.flush()
+        print(f"flight recorder: {n} frames in {folder}", flush=True)
 
     # --- remote control ---------------------------------------------------------------------
     def serve(self, port: int) -> None:
@@ -273,7 +346,8 @@ class Pilot:
             def do_GET(self):
                 self._send({"status": pilot.status, "goal": pilot.goal, "paused": pilot.paused,
                             "decisions": pilot.decisions, "last": pilot.history[-1] if pilot.history else "",
-                            "played_s": round(pilot.played, 1), "model_s": round(pilot.model_seconds, 1)})
+                            "played_s": round(pilot.played, 1), "model_s": round(pilot.model_seconds, 1),
+                            "route_s": round(pilot.route_seconds, 1), "by": pilot.out["by"], "route_seen": pilot.out["seen"]})
 
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
@@ -299,6 +373,9 @@ class Pilot:
             threading.Thread(target=fn, daemon=True).start()
         if self.use_coach:
             threading.Thread(target=self.coaching, args=(self.coach_every,), daemon=True).start()
+        recorder = threading.Thread(target=self.recording) if self.use_record else None
+        if recorder:
+            recorder.start()
         if seconds:
             timer = threading.Timer(seconds, lambda: setattr(self, "running", False))
             timer.daemon = True  # or the process lives on until it fires, after F12 or /stop already ended the run
@@ -311,9 +388,11 @@ class Pilot:
             self.running = False
             if self.pad:
                 self.pad.neutral()
+            if recorder:
+                recorder.join(timeout=3)
             self.log.close()
-            print(f"ended after {self.decisions} decisions and {self.played:.0f}s of play, {self.model_seconds:.0f}s of it "
-                  f"steered by the driving model; last status: {self.status}")
+            print(f"ended after {self.decisions} decisions and {self.played:.0f}s of play: {self.route_seconds:.0f}s steered by the route "
+                  f"line, {self.model_seconds:.0f}s by the driving model; last status: {self.status}")
 
 
 def main() -> int:
@@ -326,12 +405,17 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=None, help="end by itself after this long")
     ap.add_argument("--play-seconds", type=float, default=None, help="end after this long of actually holding the controller")
     ap.add_argument("--start-paused", action="store_true", help="wait for F10 before taking the controller")
+    ap.add_argument("--no-minimap", action="store_true", help="do not steer by the route line on the minimap")
+    ap.add_argument("--max-gas", type=float, default=1.0, help="never press the gas further than this (0..1)")
+    ap.add_argument("--no-record", action="store_true", help="no flight recorder (data/gamepilot/runs)")
     ap.add_argument("--no-coach", action="store_true", help="the fast director only, no Claude coach")
     ap.add_argument("--model", action="store_true", help="let the trained driving model steer (it failed its first live run "
                     "on 2026-11-30: off unless asked for)")
     a = ap.parse_args()
-    Pilot(a.goal, a.title, a.dry, a.width, coach=not a.no_coach, model=a.model, play_seconds=a.play_seconds,
-          paused=a.start_paused).run(a.port, a.seconds)
+    pilot = Pilot(a.goal, a.title, a.dry, a.width, coach=not a.no_coach, model=a.model, play_seconds=a.play_seconds,
+                  paused=a.start_paused, follow=not a.no_minimap, record=not a.no_record)
+    pilot.max_gas = max(0.0, min(1.0, a.max_gas))
+    pilot.run(a.port, a.seconds)
     return 0
 
 

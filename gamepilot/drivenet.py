@@ -19,10 +19,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .picture import RECORD_SIZE, find_picture  # noqa: F401  (the trainer and tests take them from here)
+
 DATA = pathlib.Path(__file__).resolve().parent.parent / "data" / "gamepilot"
 HUB = DATA / "models" / "hub"          # the downloaded vision model (about 90 MB, fetched once)
 
-RECORD_SIZE = (384, 216)               # width, height of a recorded frame (recorder.SIZE)
 JPEG_QUALITY = 85                      # how the recorder saves frames
 BACKBONE, LAYER = "dinov2_vits14_reg", 9   # features come out of the 9th of its 12 layers (scored best)
 SIZE = (224, 392)                      # height, width the game picture is resized to (16 x 28 patches)
@@ -30,46 +31,9 @@ GRID = (5, 8)                          # the patch grid is averaged down to this
 CHANNELS = 384
 HORIZON = 5                            # the head predicts steering for this many 0.2 s steps ahead
 DEPLOY = 2                             # the first two (the next 0.4 s) are averaged into the steering that is used
-STILL = 3.0                            # a row or column that varies less than this (grey levels) is not the game
 
 _MEAN = (0.406, 0.456, 0.485)          # ImageNet mean and deviation, in the BGR order OpenCV uses
 _STD = (0.225, 0.224, 0.229)
-
-
-def find_picture(grays: np.ndarray) -> tuple[int, int, int, int] | None:
-    """Where the game picture is inside the captured window: (x0, y0, x1, y1), end-exclusive.
-
-    The browser's toolbar and the black bars beside the stream never change; the game does. So the picture is
-    the block of rows and columns that vary over time. `grays` is a stack of grey frames spread over time
-    (N x height x width). None when nothing moves enough to tell (a menu, a paused game).
-
-    Measured on the first recording: rows and columns outside the picture vary by under 2.3 grey levels, the
-    picture's own edge by 9 or more, its inside by 17 to 59. A bar relative to the busiest rows was tried first
-    and cut the quiet bottom of the picture off in half of all 30-second stretches; the fixed one did not.
-    """
-    if len(grays) < 8:
-        return None
-    sd = np.asarray(grays, np.float32).std(0)
-
-    def span(v: np.ndarray) -> tuple[int, int] | None:
-        live = v > STILL
-        best, start = None, None
-        for i, on in enumerate(list(live) + [False]):   # the longest unbroken run
-            if on and start is None:
-                start = i
-            elif not on and start is not None:
-                if best is None or i - start > best[1] - best[0]:
-                    best = (start, i)
-                start = None
-        return best
-
-    ys, xs = span(sd.mean(1)), span(sd.mean(0))
-    if not ys or not xs:
-        return None
-    h, w = sd.shape
-    if ys[1] - ys[0] < 0.5 * h or xs[1] - xs[0] < 0.5 * w:
-        return None
-    return xs[0], ys[0], xs[1], ys[1]
 
 
 def as_recorded(frame_bgr: np.ndarray) -> np.ndarray:

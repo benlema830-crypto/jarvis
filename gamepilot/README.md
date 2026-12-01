@@ -199,3 +199,57 @@ Story mode, the owner's supercar on a country road, no coach, `--start-paused` t
 - Fixed on the way: the pilot took every controller for its own when the pad server was up, so the owner touching
   theirs would not have paused it. The pad server now reports its slot. New pilot switches: `--start-paused`,
   `--play-seconds`.
+
+## Minimap follower (built 2026-11-30, late; not driven live yet)
+
+Steering from geometry instead of imitation, for when a waypoint is set. `minimap.py`, `picture.py`, used by the
+pilot unless `--no-minimap`.
+
+What the minimap is (measured on the recordings, as shares of the game picture):
+
+- It sits at x 1.7% to 17.4%, y 81.4% to 97.1%. The car's arrow never moves: 9.6% across, 93.8% down (the
+  middle of the minimap, four fifths of the way down). The map turns with the car, so ahead is up.
+- A set route is a cyan line that starts at the arrow: hue 83 to 88 (OpenCV), saturation about 150, value about
+  200, dimmer where it is thin. Night-time land has the same hue but is dark; the "keep left" banner is hue 81
+  to 82; daytime water is hue 88 to 92 and paler.
+- The Jarvis chat panel floats over the right middle of the game picture on that monitor. It does not cover the minimap.
+
+How it steers:
+
+- The minimap is cut out and brought to 110 pixels wide. Route pixels are the certain ones plus fainter ones
+  that hang together with them; things under 12 pixels long (icons) or over 11 thick (water, panels) are dropped,
+  and so is the strip under the car (the street-name bar).
+- From the route's nearest point to the car it walks along the line and aims at the first place 22 pixels from
+  the car (pure pursuit), 2 pixels right of the line because the line runs down the middle of the road.
+  Walking along the line matters: a route that doubles back beside itself would otherwise pull the car across.
+- Steering is 1.2 times the angle to that point (a first guess, not tuned in the game), eased over 0.12 s. The
+  gas is the director's, cut to as little as 45% when the route turns now or within 55 pixels.
+- A line more than 30 pixels from the car is not followed, and the last reading is kept for 0.4 s when the line
+  drops out. With no route the steering falls back to the trained model (`--model`) or the director.
+
+Checked without the game:
+
+- 21 tests on drawn minimaps (`python -m unittest gamepilot.test_minimap`).
+- First recording: a route is read on 25% of its driving frames (it had a waypoint for part of the night); the
+  second on 0.4%, all of them shoreline taken for a line, which is why far-off lines are not followed.
+- By eye on 18 real frames: the line is outlined right through bends and the aim follows it; one frame with two
+  parallel stretches is ambiguous even to a person.
+- Against the owner's stick it agrees poorly (same direction 63% of the time when it wants to turn, 71% for the
+  turning further ahead). The owner was not tracking the line in that recording, so this neither proves nor
+  disproves it.
+- The pilot's real control loop on recorded frames at the live window's size: route steering on 98% of a
+  45-second stretch, 0.2 ms a reading.
+
+Not known until it drives: whether the gain and look-ahead suit the car, whether the route line has the same
+colour in daylight (no recording has a daytime route), and how it behaves at junctions and in traffic. It does
+not see other cars at all; only the director does, about twice a second.
+
+Also new in the pilot:
+
+- **Flight recorder** (`data/gamepilot/runs/<time>/`, off with `--no-record`): the picture, the owner's
+  controller, and what the pilot sent and why, 20 times a second, in the recorder's layout. After a run there is
+  no guessing what happened.
+- **The stuck reflex** needs 6 unchanged choices (was 3) and waits 3 seconds after taking the controller or
+  backing out. The 14-second stall of the first live run fits the old rule: a car pulling away looks stuck for
+  the first second and a half, got thrown into reverse, and looked stuck again coming out of it.
+- `--max-gas` caps the gas.
