@@ -11,5 +11,5 @@ if errorlevel 1 (
     timeout /t 3 /nobreak >nul
 )
 echo Waiting for F8. F9 ends.
-gamepilot\.venv\Scripts\python.exe -m gamepilot.pilot --start-paused --no-coach --max-gas 0.45 --play-seconds 150 %*
+gamepilot\.venv\Scripts\python.exe -m gamepilot.pilot --start-paused --no-coach --max-gas 0.6 --play-seconds 240 %*
 pause

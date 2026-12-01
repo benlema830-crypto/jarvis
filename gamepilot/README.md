@@ -313,3 +313,38 @@ Checked without the game:
 
 What it does not do: steer around anything (behind a stopped vehicle it waits), know the car's speed (the
 distances are fixed, tuned for the low gas of the first tries), or read traffic lights and stop signs.
+
+## First drive on the route line, and the rebuild it led to (2026-11-30, 21:30)
+
+Run `20261130-213043`: 127 s at the wheel, 99 of them steered by the route line, at night in town and on a highway
+ramp. The owner: "much better", but it hit lamp posts, left the road hard a couple of times, and did not stay on
+the cyan line. From the flight recorder:
+
+- **It aimed 2 pixels right of the line on purpose** (`KEEP_RIGHT`, a guess that the line runs down the middle of
+  the road). The line is a lane wide and marks the lane. The car sat a median 2 pixels right of it: the kerb side.
+- **It went into corners at whatever speed it had.** At the left turn at 203 s it was doing about 18 m/s with the
+  gas merely eased; it turned in late and swung wide. Same on the ramp at 328 s, which ended in a truck.
+- **The minimap is drawn in perspective**, which the first follower took for a flat map. Corners of the map slide
+  past the car at 94 pixels a second (402-pixel minimap) where the game's own distance read-out gives 20.5 m/s,
+  and at half, a quarter and a tenth of that 60, 105 and 155 pixels further up: the square of the distance below
+  a horizon 200 pixels above the car, as a ground plane does.
+- **At the waypoint the line vanished and the vision model took over the steering**, which is what drove it off
+  the road for the next minute.
+
+`route.py` replaces the pixel follower in the pilot (`minimap.py` still finds the line and the arrow):
+
+- The line is turned into a path in metres in front of the car. It is walked from its whole near end; from the
+  single nearest pixel the first stretch came out a metre to one side.
+- **Steering**: aim at the point the car reaches in 0.9 s (6 to 40 m), turn on the circle through it, no offset.
+- **Speed**: corners of the map near the car are followed from look to look and turned into metres a second; the
+  middle of the last seven looks is believed. On the run: 18 m/s where the game says 20.5, 0.0 standing still.
+- **How fast it may go**: for every point of the route ahead, the circle from the car through it; the tightest one
+  sets the speed (2.6 m/s2 sideways). It falls as a corner nears: 20, 13, 12, 8, 7 m/s over the five seconds before
+  that left turn. Near the end of the route it comes down to a stop.
+- **Pedals** hold the lower of that and the cruising speed (`--cruise`, 12 m/s = 43 km/h), with the brake.
+- **When the line goes** after it was being followed, it stops and hands the wheel back.
+- 17 tests (`python -m unittest gamepilot.test_route`), and the pilot's loop on the run's own minimaps: it followed,
+  braked for the end of the route, stopped and paused.
+
+Guesses still in it: the car's tightest turning circle (7 m), a metre across the road being 7.5 pixels at the car
+(from the line being a lane wide), and the sideways pull it allows. None has been driven yet.

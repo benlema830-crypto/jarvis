@@ -99,18 +99,22 @@ _CROSS = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
 _SQUARE = np.ones((3, 3), np.uint8)
 
 
-def along(mask: np.ndarray, start: tuple[int, int], limit: int) -> np.ndarray:
-    """How far each route pixel is from `start` (x, y) when walking along the route, up to `limit`; -1 = not reached.
+def along(mask: np.ndarray, start: tuple[int, int] | np.ndarray, limit: int) -> np.ndarray:
+    """How far each route pixel is from `start` when walking along the route, up to `limit`; -1 = not reached.
+    `start` is one pixel (x, y), or a mask of pixels to start from together (the whole near end of the line).
 
     The route can double back beside itself (a U-turn, the far side of a divided road). The straight-line
     distance would jump across to the wrong stretch there; walking along the line does not.
     """
     dist = np.full(mask.shape, -1, np.int32)
-    front = np.zeros(mask.shape, np.uint8)
-    front[start[1], start[0]] = 1
+    if isinstance(start, tuple):
+        front = np.zeros(mask.shape, np.uint8)
+        front[start[1], start[0]] = 1
+    else:
+        front = (start & mask).astype(np.uint8)
     reached = front.copy()
     m8 = mask.astype(np.uint8)
-    dist[start[1], start[0]] = 0
+    dist[front > 0] = 0
     for step in range(1, limit + 1):
         grown = cv2.dilate(front, _CROSS if step % 2 else _SQUARE) & m8 & (1 - reached)   # alternating shapes: near-round steps
         if not grown.any():
