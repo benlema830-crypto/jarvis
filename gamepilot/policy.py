@@ -49,6 +49,9 @@ class DrivePolicy:
         self.head = Head().to(self.dev)
         self.head.load_state_dict(torch.load(MODEL, map_location=self.dev)["head"])
         self.head.eval()
+        with torch.no_grad():  # the first run is slow (hundreds of ms); take it here, not on the road
+            x0, y0, x1, y1 = self.picture
+            self.head(self.eyes(torch.zeros((1, y1 - y0, x1 - x0, 3), dtype=torch.uint8, device=self.dev)))
         self._grays: collections.deque = collections.deque(maxlen=LOOKS)
         self._shape, self._last_look, self._last_check, self._candidate, self._seen = None, 0.0, 0.0, None, 0
 

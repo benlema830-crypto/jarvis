@@ -48,9 +48,21 @@ class RemotePad:
         except Exception:
             pass
 
+    def slot(self) -> int | None:
+        """Which XInput slot the server's controller is in, so the pilot can tell it from the owner's."""
+        try:
+            return self._c.post("/neutral", json={}).json().get("slot")
+        except Exception:
+            return None
+
 
 def main() -> None:
+    from . import xinput
+
+    before = xinput.connected()
     pad = Pad()
+    mine = [s for s in xinput.connected() if s not in before]
+    slot = mine[0] if mine else None
     done = threading.Event()
 
     class H(BaseHTTPRequestHandler):
@@ -73,7 +85,7 @@ def main() -> None:
                     done.set()
                 else:
                     raise KeyError(self.path)
-                out, code = {"ok": True, "axes": pad.axes, "held": sorted(pad.held)}, 200
+                out, code = {"ok": True, "axes": pad.axes, "held": sorted(pad.held), "slot": slot}, 200
             except Exception as e:
                 out, code = {"error": repr(e)}, 400
             data = json.dumps(out).encode()
@@ -84,7 +96,7 @@ def main() -> None:
 
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print(f"virtual controller connected; commands on 127.0.0.1:{PORT}", flush=True)
+    print(f"virtual controller connected in slot {slot}; commands on 127.0.0.1:{PORT}", flush=True)
     done.wait()
     srv.shutdown()
 

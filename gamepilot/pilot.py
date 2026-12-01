@@ -74,11 +74,12 @@ def parse_intent(text: str) -> Intent:
 
 
 class Pilot:
-    def __init__(self, goal: str, title: str, dry: bool, width: int, coach: bool = True, model: bool = True) -> None:
+    def __init__(self, goal: str, title: str, dry: bool, width: int, coach: bool = True, model: bool = False,
+                 play_seconds: float | None = None, paused: bool = False) -> None:
         self.goal, self.title, self.dry, self.width = goal, title, dry, width
         self.intent = Intent(seconds=0.0)
         self.frame: np.ndarray | None = None
-        self.paused, self.running = False, True
+        self.paused, self.running = paused, True
         self.takeover_until = 0.0
         self.status = "starting"
         self.history: list[str] = []
@@ -88,6 +89,7 @@ class Pilot:
         self.coach = ""
         self.use_coach, self.coach_every = coach, 20.0
         self.use_model = model
+        self.play_seconds, self.played, self.model_seconds, self.model_steer = play_seconds, 0.0, 0.0, 0.0
         self.stuck = 0
         self.in_front = False
         self._last_small: np.ndarray | None = None
@@ -149,7 +151,8 @@ class Pilot:
             line = choice.line()
             self.history.append(line)
             self.log.write(json.dumps({"t": time.time(), "think_s": round(t["total"], 3), "stuck": self.stuck,
-                                       "coach": self.coach, "decision": line}) + "\n")
+                                       "coach": self.coach, "decision": line, "played_s": round(self.played, 1),
+                                       "model_s": round(self.model_seconds, 1), "model_steer": round(self.model_steer, 2)}) + "\n")
             self.log.flush()
             if self.decisions % 20 == 1:  # a picture now and then, to review how he played
                 cv2.imwrite(str(DATA / f"frame-{int(time.time())}.jpg"), cv2.resize(frame, (960, 540)), [cv2.IMWRITE_JPEG_QUALITY, 80])
@@ -189,14 +192,15 @@ class Pilot:
 
             if RemotePad.available():  # the controller the browser already knows
                 self.pad = RemotePad()
-                self.virtual_slots = set(xinput.connected())
+                slot = self.pad.slot()  # the owner's own controller can be on this PC too: only the server's slot is Jarvis's
+                self.virtual_slots = {slot} if slot is not None else set(xinput.connected())
             else:
                 before = xinput.connected()
                 from .pad import Pad
 
                 self.pad = Pad()
                 self.virtual_slots = {s for s in xinput.connected() if s not in before}
-        self.policy, self.model_steer = None, 0.0
+        self.policy = None
         if self.use_model:
             from .policy import DrivePolicy
 
@@ -205,8 +209,10 @@ class Pilot:
                 print("driving model loaded: it steers while he drives", flush=True)
         done_taps: Intent | None = None
         keys = {VK_F10: False, VK_F12: False}
+        last = time.perf_counter()
         while self.running:
             now = time.perf_counter()
+            tick, last = now - last, now
             for vk in keys:  # edge-triggered hotkeys
                 down = bool(win32api.GetAsyncKeyState(vk) & 0x8000)
                 if down and not keys[vk]:
@@ -224,12 +230,17 @@ class Pilot:
                 self.status = ("paused" if self.paused else "you have the controller" if now < self.takeover_until
                                else "the stream window is not in front" if not getattr(self, "in_front", False) else "playing")
             lx, rt = it.lx, it.rt
+            if live:
+                self.played += tick
+                if self.play_seconds and self.played >= self.play_seconds:
+                    self.running = False
             # The trained model steers while he is driving forward; the director only sets how fast he may go
             # (its gas value is the ceiling) and still owns braking, reversing and everything on foot.
             if live and self.policy and it.situation == "driving" and it.lt == 0 and it.why != "backing out":
                 steer, gas, _brake = self.policy.act(self.frame)
                 lx, rt = steer, min(max(gas, 0.25), it.rt) if it.rt > 0 else 0.0
                 self.model_steer = steer
+                self.model_seconds += tick
             if self.pad:
                 if live:
                     self.pad.set(lx=lx, ly=it.ly, rx=it.rx, ry=it.ry, lt=it.lt, rt=rt, buttons=it.hold)
@@ -261,7 +272,8 @@ class Pilot:
 
             def do_GET(self):
                 self._send({"status": pilot.status, "goal": pilot.goal, "paused": pilot.paused,
-                            "decisions": pilot.decisions, "last": pilot.history[-1] if pilot.history else ""})
+                            "decisions": pilot.decisions, "last": pilot.history[-1] if pilot.history else "",
+                            "played_s": round(pilot.played, 1), "model_s": round(pilot.model_seconds, 1)})
 
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
@@ -298,7 +310,8 @@ class Pilot:
             if self.pad:
                 self.pad.neutral()
             self.log.close()
-            print(f"ended after {self.decisions} decisions; last status: {self.status}")
+            print(f"ended after {self.decisions} decisions and {self.played:.0f}s of play, {self.model_seconds:.0f}s of it "
+                  f"steered by the driving model; last status: {self.status}")
 
 
 def main() -> int:
@@ -309,10 +322,14 @@ def main() -> int:
     ap.add_argument("--width", type=int, default=640, help="frame width given to the director")
     ap.add_argument("--port", type=int, default=7790)
     ap.add_argument("--seconds", type=float, default=None, help="end by itself after this long")
+    ap.add_argument("--play-seconds", type=float, default=None, help="end after this long of actually holding the controller")
+    ap.add_argument("--start-paused", action="store_true", help="wait for F10 before taking the controller")
     ap.add_argument("--no-coach", action="store_true", help="the fast director only, no Claude coach")
-    ap.add_argument("--no-model", action="store_true", help="the director steers even when a trained driving model is there")
+    ap.add_argument("--model", action="store_true", help="let the trained driving model steer (it failed its first live run "
+                    "on 2026-11-30: off unless asked for)")
     a = ap.parse_args()
-    Pilot(a.goal, a.title, a.dry, a.width, coach=not a.no_coach, model=not a.no_model).run(a.port, a.seconds)
+    Pilot(a.goal, a.title, a.dry, a.width, coach=not a.no_coach, model=a.model, play_seconds=a.play_seconds,
+          paused=a.start_paused).run(a.port, a.seconds)
     return 0
 
 

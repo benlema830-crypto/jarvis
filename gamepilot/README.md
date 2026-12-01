@@ -94,7 +94,7 @@ only says how fast he may go.
 | --- | --- | --- |
 | Record | `python -m gamepilot.recorder` | The owner drives through the stream with their own controller on this PC. Frames (384 x 216) and the controller, 20 times a second, into `data/gamepilot/recordings/<time>/`. |
 | Train | `python -m gamepilot.trainer` | All recordings into `data/gamepilot/models/drive.pt` and `drive.json`. About a minute for half an hour of recording, half that once the pictures are cached. |
-| Play | `python -m gamepilot.pilot` | Loads the model when it passed (`policy.py`). `--no-model` leaves the steering to the director. |
+| Play | `python -m gamepilot.pilot --model` | Lets the model steer, if it passed (`policy.py`). Without `--model` the director steers: the model failed its first live run. |
 | Check | `python -m unittest gamepilot.test_trainer` | The trainer's own logic. Run with `gamepilot\.venv`. |
 
 How it is built (`drivenet.py` holds everything the trainer and the pilot must share):
@@ -177,3 +177,25 @@ be deleted at any time (the next training reads the pictures again). The first s
   brake output.
 - In the second recording a small dark panel sat over the right middle of the game picture the whole time (in the
   first it was at the bottom right, over the black bar). The model has seen it both ways.
+
+## First live run of the driving model (2026-11-30, 20:24)
+
+Story mode, the owner's supercar on a country road, no coach, `--start-paused` then F10. It held the controller for
+42 seconds, 35 of them with the model steering, and ended in a river. Log: `data/gamepilot/session-20261130-202437.jsonl`.
+
+- **The game takes Jarvis's controller now.** With the owner's controller on this PC and the game played through
+  the stream, the virtual one (slot 0) drives the same player. This was the open problem of the first session.
+- **First 14 seconds: the picture did not change**, the director kept describing the same scene, and the "stuck"
+  reflex (full brake and a 0.6 swerve for 1.5 s) ran five times. Why the car did not pull away is not known: the
+  gas was at 0.65. On the recordings that "stuck" check fires on 0.6% of full-gas moments, so the check itself is
+  not what is wrong. To find out: hold the gas from a standstill and time the picture (`latency.py`).
+- **Then it drove off the road within about seven seconds and never steered back.** The model's steering never went
+  past 0.33 and averaged 0.06. On the saved frame with the car half on the verge it said 0.07 left. Twelve seconds
+  on the grass, then the river bank.
+- What this says about the score: 21% of the steering explained and 79% of turn directions right, on recorded
+  frames, is not a driver. The recordings hold almost no moments of being off the road and getting back, and a
+  model that is unsure steers gently. The gate (20%) was too low to mean "can drive"; the model is now off unless
+  the pilot is started with `--model`.
+- Fixed on the way: the pilot took every controller for its own when the pad server was up, so the owner touching
+  theirs would not have paused it. The pad server now reports its slot. New pilot switches: `--start-paused`,
+  `--play-seconds`.
