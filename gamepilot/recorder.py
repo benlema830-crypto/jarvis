@@ -4,7 +4,8 @@ The owner's controller has to be connected to this PC (USB or Bluetooth) and the
 so both halves are here. Each session is a folder in data/gamepilot/recordings with small JPEG frames and
 actions.csv (one row per frame). This is the training data for the fast driving model.
 
-    python -m gamepilot.recorder            # F10 pauses and resumes, F12 ends
+    python -m gamepilot.recorder            # F8 pauses and resumes, F9 ends (F10 and F12 too, but not in a browser:
+                                            # F10 takes the focus off the stream page, F12 opens the developer tools)
     python -m gamepilot.recorder --check    # only say which controllers are visible
 """
 from __future__ import annotations
@@ -21,7 +22,8 @@ from . import capture, xinput
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "data" / "gamepilot" / "recordings"
 SIZE = (384, 216)
-VK_F10, VK_F12 = 0x79, 0x7B
+VK_F8, VK_F9, VK_F10, VK_F12 = 0x77, 0x78, 0x79, 0x7B
+END_KEYS = (VK_F9, VK_F12)
 
 
 def active(s: dict | None) -> bool:
@@ -63,9 +65,9 @@ def main() -> int:
     folder = OUT / time.strftime("%Y%m%d-%H%M%S")
     (folder / "frames").mkdir(parents=True)
     grab = capture.Grabber(capture.client_rect(hwnd))
-    print(f"recording your controller (slot {slot}) to {folder}\nF10 pauses, F12 ends.", flush=True)
+    print(f"recording your controller (slot {slot}) to {folder}\nF8 pauses, F9 ends.", flush=True)
 
-    n, paused, keys, t_start, last_note, step = 0, False, {VK_F10: False, VK_F12: False}, time.time(), time.time(), 1 / a.hz
+    n, paused, keys, t_start, last_note, step = 0, False, dict.fromkeys((VK_F8, VK_F9, VK_F10, VK_F12), False), time.time(), time.time(), 1 / a.hz
     with (folder / "actions.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["t", "frame", "lx", "ly", "rx", "ry", "lt", "rt", "buttons"])
@@ -75,7 +77,7 @@ def main() -> int:
             for vk in keys:
                 down = bool(win32api.GetAsyncKeyState(vk) & 0x8000)
                 if down and not keys[vk]:
-                    if vk == VK_F12:
+                    if vk in END_KEYS:
                         stop = True
                     else:
                         paused = not paused

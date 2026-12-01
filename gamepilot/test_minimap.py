@@ -4,13 +4,14 @@
 """
 from __future__ import annotations
 
+import math
 import unittest
 
 import cv2
 import numpy as np
 
 from . import minimap as M
-from .picture import RECORD_SIZE, USUAL, PictureWatch
+from .picture import RECORD_SIZE, USUAL, PictureWatch, quick_picture
 
 
 def bgr(h: int, s: int, v: int) -> tuple[int, int, int]:
@@ -112,6 +113,55 @@ class RouteReading(unittest.TestCase):
         self.assertLess(M.throttle(M.Reading(True, 0.0, 0.0, 0.9)), 0.7)
 
 
+def full_size(points, nose: float, night: bool = False, width: int = 402) -> np.ndarray:
+    """A full-size minimap: land, a line through `points` (right, ahead of the car in working pixels, map
+    directions), and the car's disc with its white triangle pointing `nose` degrees clockwise from up."""
+    k = width / M.WIDTH
+    h = round(64 * k)
+    img = np.full((h, width, 3), LAND if night else (190, 205, 200), np.uint8)
+    ax, ay = ARROW[0] * width, ARROW[1] * h
+    if points:
+        pts = np.array([[ax + x * k, ay - y * k] for x, y in points], np.float32)
+        cv2.polylines(img, [np.round(pts * 16).astype(np.int32)], False, ROUTE, round(4.5 * k), cv2.LINE_AA, shift=4)
+    cv2.circle(img, (round(ax), round(ay)), round(0.0275 * width), (20, 20, 20), -1, cv2.LINE_AA)
+    cv2.circle(img, (round(ax), round(ay)), round(0.0235 * width), (95, 95, 95), -1, cv2.LINE_AA)
+    a = math.radians(nose)
+    f, side = np.array([math.sin(a), -math.cos(a)]), np.array([math.cos(a), math.sin(a)])
+    c, long, wide = np.array([ax, ay]), M.ARROW_LONG * width, M.ARROW_WIDE * width
+    tri = np.array([c + f * long * 2 / 3, c - f * long / 3 + side * wide / 2, c - f * long / 3 - side * wide / 2])
+    cv2.fillPoly(img, [np.round(tri * 16).astype(np.int32)], (250, 250, 250), cv2.LINE_AA, shift=4)
+    return cv2.GaussianBlur(img, (0, 0), 0.6)
+
+
+class CarDirection(unittest.TestCase):
+    def test_reads_which_way_the_arrow_points(self):
+        for night in (False, True):
+            for width in (402, 302):
+                for nose in range(-175, 180, 25):
+                    got = M.heading(full_size([], nose, night, width), ARROW)
+                    self.assertIsNotNone(got, (night, width, nose))
+                    off = abs((math.degrees(got) - nose + 180) % 360 - 180)
+                    self.assertLess(off, 6, (night, width, nose))
+
+    def test_says_nothing_on_a_recorded_size_minimap_or_without_an_arrow(self):
+        self.assertIsNone(M.heading(full_size([], 30, width=55), ARROW))
+        bare = np.full((230, 402, 3), (190, 205, 200), np.uint8)
+        self.assertIsNone(M.heading(bare, ARROW))
+
+    def test_a_route_along_the_cars_nose_needs_no_steering_whatever_the_camera_does(self):
+        # the camera looks at the car from its left side: on the map the car points right, and so does the route
+        r = M.read(full_size([(0, 0), (40, 0)], 90), ARROW, keep_right=0.0)
+        self.assertTrue(r.seen and r.arrow)
+        self.assertAlmostEqual(r.angle, 0.0, delta=0.12)
+        self.assertLess(abs(r.steer), 0.15)
+
+    def test_steering_is_measured_from_the_cars_nose(self):
+        up_route = [(0, 0), (0, 40)]
+        self.assertAlmostEqual(M.read(full_size(up_route, 0), ARROW, keep_right=0.0).angle, 0.0, delta=0.1)
+        self.assertLess(M.read(full_size(up_route, 40), ARROW, keep_right=0.0).angle, -0.5)   # car points right of the route: steer left
+        self.assertGreater(M.read(full_size(up_route, -40), ARROW, keep_right=0.0).angle, 0.5)
+
+
 def picture_with(minimap: np.ndarray, size: tuple[int, int] = (1200, 2000)) -> np.ndarray:
     """A game picture (height, width) with `minimap` pasted where the game draws it."""
     pic = np.full((*size, 3), 60, np.uint8)
@@ -156,33 +206,76 @@ class Following(unittest.TestCase):
 
 
 class Watch(unittest.TestCase):
-    def frame(self, rng, box: tuple[int, int, int, int], size=(432, 768)) -> np.ndarray:
+    SIZE = (696, 1280)                       # a maximised browser window's proportions (2560 x 1392), scaled down
+    WINDOWED = (57, 39, 1223, 696)           # the stream in it: toolbar above, equal black bars left and right
+
+    def frame(self, rng, box: tuple[int, int, int, int] | None, size=SIZE) -> np.ndarray:
+        """A browser window: a bright toolbar, black around, and a busy game picture in `box` (None = everywhere)."""
+        if box is None:
+            return rng.integers(0, 255, (*size, 3)).astype(np.uint8)
         f = np.zeros((*size, 3), np.uint8)
-        f[:20] = 235
+        f[:30] = 235
         x0, y0, x1, y1 = box
         f[y0:y1, x0:x1] = rng.integers(0, 255, (y1 - y0, x1 - x0, 3))
         return f
 
-    def test_starts_where_the_recordings_had_it_and_stays(self):
+    def test_one_frame_is_enough_for_the_two_usual_layouts(self):
+        rng = np.random.default_rng(0)
+        grey = lambda f: cv2.cvtColor(cv2.resize(f, (768, 432), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)  # noqa: E731
+        x0, y0, x1, y1 = quick_picture(grey(self.frame(rng, self.WINDOWED)), (*self.SIZE, 3))
+        self.assertAlmostEqual(x0 / 2, 17, delta=1)
+        self.assertAlmostEqual(y0 / 2, 12, delta=1)
+        self.assertAlmostEqual(x1 / 2, 367, delta=1)
+        self.assertEqual(y1 / 2, 216)
+        self.assertEqual(quick_picture(grey(self.frame(rng, None, (720, 1280))), (720, 1280, 3)), (0.0, 0.0, 768.0, 432.0))
+
+    def test_a_black_screen_or_a_dark_edge_says_nothing(self):
+        rng = np.random.default_rng(0)
+        self.assertIsNone(quick_picture(np.zeros((432, 768), np.uint8), (696, 1280, 3)))
+        f = cv2.cvtColor(cv2.resize(self.frame(rng, self.WINDOWED), (768, 432)), cv2.COLOR_BGR2GRAY)
+        f[:, :120] = 0                       # night: the left of the game picture is black too, the right is not
+        self.assertIsNone(quick_picture(f, (696, 1280, 3)))
+
+    def test_is_sure_of_the_recorded_layout_within_two_seconds_and_stays(self):
         rng, w = np.random.default_rng(0), PictureWatch()
-        self.assertEqual(w.recorded(), (17, 12, 367, 216))
-        box = (34, 24, 734, 432)                         # the usual place, at twice the recorded size
-        for k in range(80):
-            w.update(self.frame(rng, box), float(k))
+        self.assertFalse(w.sure)
+        for k in range(4):
+            w.update(self.frame(rng, self.WINDOWED), k * 0.5)
+        self.assertTrue(w.sure)
+        for k in range(4, 160):
+            w.update(self.frame(rng, self.WINDOWED), k * 0.5)
         self.assertEqual(w.recorded(), (17, 12, 367, 216))
 
-    def test_moves_after_the_window_changes_but_not_at_once(self):
+    def test_going_full_screen_is_picked_up_at_once(self):
         rng, w = np.random.default_rng(1), PictureWatch()
-        box = (100, 60, 660, 380)
+        for k in range(6):
+            w.update(self.frame(rng, self.WINDOWED), k * 0.5)
+        self.assertTrue(w.sure)
+        w.update(self.frame(rng, None, (720, 1280)), 3.0)
+        self.assertFalse(w.sure)             # another window size: nothing is known until it has looked again
+        for k in range(1, 4):
+            w.update(self.frame(rng, None, (720, 1280)), 3.0 + k * 0.5)
+        self.assertTrue(w.sure)
+        self.assertEqual(w.recorded(), (0, 0, 384, 216))
+        self.assertEqual(w.cut(np.zeros((1440, 2560, 3), np.uint8)).shape[:2], (1440, 2560))
+
+    def test_a_layout_the_bars_cannot_explain_is_found_the_slow_way(self):
+        rng, w = np.random.default_rng(2), PictureWatch()
+        box = (100, 120, 1100, 640)          # unequal bars, not on the bottom edge
         for k in range(35):
             w.update(self.frame(rng, box), float(k))
-        self.assertEqual(w.picture, USUAL)               # one or two checks are not enough
-        for k in range(35, 70):
+        self.assertFalse(w.sure)
+        self.assertEqual(w.picture, USUAL)   # one or two slow checks are not enough
+        for k in range(35, 75):
             w.update(self.frame(rng, box), float(k))
-        self.assertEqual(w.recorded(), (50, 30, 330, 190))
+        self.assertTrue(w.sure)
+        x0, y0, x1, y1 = w.picture
+        self.assertAlmostEqual(x0, 100 * 384 / 1280, delta=1)
+        self.assertAlmostEqual(y0, 120 * 216 / 696, delta=1)
+        self.assertAlmostEqual(x1, 1100 * 384 / 1280, delta=1)
+        self.assertAlmostEqual(y1, 640 * 216 / 696, delta=1)
         cut = w.cut(self.frame(rng, box))
-        self.assertEqual(cut.shape[:2], (320, 560))
-        self.assertGreater(cut.std(), 50)                # all game, no bars
+        self.assertGreater(cut.std(), 60)    # all game, no bars
 
     def test_cut_scales_to_any_frame_size(self):
         w = PictureWatch()

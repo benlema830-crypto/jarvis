@@ -8,10 +8,10 @@ the owner takes over.
     python -m gamepilot.pilot --goal "drive to the yellow marker on the minimap"
     python -m gamepilot.pilot --dry --title "^XBOX$"     # no controller: print decisions only
 
-Clicking both sticks of the owner's controller at once hands the wheel over and takes it back; touching that
-controller at all makes the pilot let go for three seconds. F10 (pause, resume) and F12 (end) work too, but in a
-browser F10 moves the focus to the browser's own menu and the stream page then stops passing the controller on
-until it is clicked, so with the stream in Edge use the sticks.
+F8 hands the wheel over and takes it back, F9 ends. Touching the owner's controller at all makes the pilot let
+go for three seconds. (F10 and F12 still work, but not in a browser: there F10 moves the focus to the browser's
+menu, and the stream page stops passing the controller on until it is clicked; F12 opens the developer tools.
+A button combination on the controller was tried and dropped: clicking both sticks is a move in the game.)
 The same controls are on http://127.0.0.1:7790 (GET /status, POST /goal /pause /resume /stop).
 """
 from __future__ import annotations
@@ -34,8 +34,8 @@ from .pad import BUTTONS
 from .picture import RECORD_SIZE, PictureWatch
 
 DATA = pathlib.Path(__file__).resolve().parent.parent / "data" / "gamepilot"
-VK_F10, VK_F12 = 0x79, 0x7B
-BOTH_STICKS = 0x00C0  # XInput: left and right stick pressed in
+VK_F8, VK_F9, VK_F10, VK_F12 = 0x77, 0x78, 0x79, 0x7B
+PAUSE_KEYS, END_KEYS = (VK_F8, VK_F10), (VK_F9, VK_F12)
 MAX_HOLD = 1.5  # seconds the hands will hold one decision without a newer one
 # "Stuck" is: he chose to move and the picture stayed the same. The backing-out reflex needs that this many choices
 # in a row (about 3 s), and nothing counts in the first seconds after he takes the controller or after a reflex.
@@ -103,7 +103,9 @@ class Pilot:
         self.play_seconds, self.played, self.model_seconds, self.model_steer = play_seconds, 0.0, 0.0, 0.0
         self.use_minimap, self.use_record, self.route_seconds = follow, record, 0.0
         # what the hands did on their last beat, for the flight recorder
-        self.out = {"live": 0, "by": "", "lx": 0.0, "rt": 0.0, "lt": 0.0, "seen": 0, "angle": 0.0, "bend": 0.0, "off": 0.0}
+        self.out = {"live": 0, "by": "", "lx": 0.0, "rt": 0.0, "lt": 0.0, "seen": 0, "angle": 0.0, "bend": 0.0, "off": 0.0,
+                    "heading": 0.0, "arrow": 0}
+        self.map_now: np.ndarray | None = None   # the minimap as last cut out, full size, for the flight recorder
         self.stuck = 0
         self.in_front = False
         self.moving_since = time.perf_counter()   # when he last took the controller, or finished backing out
@@ -230,8 +232,7 @@ class Pilot:
                 self.policy = DrivePolicy(watch)
                 print("driving model loaded: it steers while he drives and no route is set", flush=True)
         done_taps: Intent | None = None
-        keys = {VK_F10: False, VK_F12: False}
-        both_down = False
+        keys = dict.fromkeys(PAUSE_KEYS + END_KEYS, False)
         last = time.perf_counter()
         while self.running:
             now = time.perf_counter()
@@ -239,28 +240,25 @@ class Pilot:
             for vk in keys:  # edge-triggered hotkeys
                 down = bool(win32api.GetAsyncKeyState(vk) & 0x8000)
                 if down and not keys[vk]:
-                    if vk == VK_F12:
+                    if vk in END_KEYS:
                         self.running = False
                     else:
                         self.paused = not self.paused
+                        print("paused" if self.paused else "handed over", flush=True)
                 keys[vk] = down
             if self.owner_playing():
                 self.takeover_until = now + 3.0
-            clicked = any((s["buttons"] & BOTH_STICKS) == BOTH_STICKS for s in
-                          (xinput.read(slot) for slot in xinput.connected() if slot not in self.virtual_slots) if s)
-            if clicked and not both_down:   # the owner's own switch: no keyboard, so the stream keeps the focus
-                self.paused = not self.paused
-                print("paused by the owner's sticks" if self.paused else "handed over by the owner's sticks", flush=True)
-            both_down = clicked
             it = self.intent
             frame = self.frame
             live = (not self.paused and now >= self.takeover_until and frame is not None
                     and getattr(self, "in_front", False) and now - it.born < it.seconds)
             reading = None
-            if frame is not None:
+            if frame is not None and self.in_front:   # only the stream itself says where the picture is, not what covers it
                 watch.update(frame, now)
-                if follower:  # read the route on every beat, also while the owner drives: the flight recorder keeps it
-                    reading = follower.act(watch.cut(frame), now)
+                if follower and watch.sure:  # on every beat, also while the owner drives: the flight recorder keeps it
+                    picture = watch.cut(frame)
+                    reading = follower.act(picture, now)
+                    self.map_now = minimap.crop(picture)
             if live and not self.out["live"]:
                 self.moving_since = now   # he has just taken the controller
             if frame is not None:
@@ -287,7 +285,8 @@ class Pilot:
             rt = min(rt, self.max_gas)
             self.out = {"live": int(live), "by": by, "lx": lx if live else 0.0, "rt": rt if live else 0.0, "lt": it.lt if live else 0.0,
                         "seen": int(bool(reading and reading.seen)), "angle": reading.angle if reading else 0.0,
-                        "bend": reading.bend if reading else 0.0, "off": reading.off if reading else 0.0}
+                        "bend": reading.bend if reading else 0.0, "off": reading.off if reading else 0.0,
+                        "heading": reading.heading if reading else 0.0, "arrow": int(bool(reading and reading.arrow))}
             if self.pad:
                 if live:
                     self.pad.set(lx=lx, ly=it.ly, rx=it.rx, ry=it.ry, lt=it.lt, rt=rt, buttons=it.hold)
@@ -310,11 +309,12 @@ class Pilot:
 
         folder = DATA / "runs" / time.strftime("%Y%m%d-%H%M%S")
         (folder / "frames").mkdir(parents=True)
+        (folder / "maps").mkdir()
         n, idle_since, nxt = 0, time.perf_counter(), time.perf_counter()
         with (folder / "actions.csv").open("w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["t", "frame", "lx", "ly", "rx", "ry", "lt", "rt", "buttons", "live", "by", "out_lx", "out_rt", "out_lt",
-                        "seen", "angle", "bend", "off", "situation", "stuck", "paused"])
+                        "seen", "angle", "bend", "off", "situation", "stuck", "paused", "heading", "arrow"])
             while self.running:
                 nxt = max(nxt + 1 / 20, time.perf_counter() - 0.5)
                 time.sleep(max(0.0, nxt - time.perf_counter()))
@@ -329,10 +329,13 @@ class Pilot:
                     continue
                 name = f"{n:07d}.jpg"
                 cv2.imwrite(str(folder / "frames" / name), cv2.resize(frame, RECORD_SIZE, interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 85])
-                o, out = owner or {}, self.out
+                o, out, small_map = owner or {}, self.out, self.map_now
+                if small_map is not None and n % 2 == 0:   # the minimap at full size, ten times a second: what the follower read
+                    cv2.imwrite(str(folder / "maps" / name), small_map, [cv2.IMWRITE_JPEG_QUALITY, 92])
                 w.writerow([f"{time.time():.3f}", name] + [f"{o.get(k, 0.0):.3f}" for k in ("lx", "ly", "rx", "ry", "lt", "rt")] + [o.get("buttons", 0),
                            out["live"], out["by"], f"{out['lx']:.3f}", f"{out['rt']:.3f}", f"{out['lt']:.3f}", out["seen"], f"{out['angle']:.3f}",
-                           f"{out['bend']:.3f}", f"{out['off']:.1f}", self.intent.situation, self.stuck, int(self.paused)])
+                           f"{out['bend']:.3f}", f"{out['off']:.1f}", self.intent.situation, self.stuck, int(self.paused),
+                           f"{out['heading']:.3f}", out["arrow"]])
                 n += 1
                 if n % 100 == 0:
                     f.flush()

@@ -253,3 +253,25 @@ Also new in the pilot:
   backing out. The 14-second stall of the first live run fits the old rule: a car pulling away looks stuck for
   the first second and a half, got thrown into reverse, and looked stuck again coming out of it.
 - `--max-gas` caps the gas.
+
+## Second live try and what it changed (2026-11-30, 20:46)
+
+The pilot never took the wheel, and the flight recorder (`data/gamepilot/runs/20261130-204633`) showed why:
+
+- **Clicking both sticks is a move in the game** (focus). It was the hand-over switch for one commit and is gone.
+  Hand-over is now **F8**, end is **F9**, in the pilot and the recorder. F10 and F12 still work outside a browser.
+- **The owner had gone full screen.** The game picture then fills the whole frame, the minimap sits somewhere else,
+  and the slow picture watch took 50 seconds to notice. `picture.quick_picture` now reads the layout off single
+  frames (equal black bars and a 16:9 picture on the bottom edge, or no bars at all) and is believed after three
+  agreeing looks, about a second and a half. Until the watch is sure, nothing is steered by the minimap. Checked
+  frame by frame: 608 of 632 windowed frames right and the rest within 6 pixels or no answer; 61 of 76 full-screen
+  frames exactly right and the rest within 6 pixels.
+- **The route line has the same cyan in daylight** and is read there (first daytime route on record).
+- **The map turns with the camera, not the car.** A live frame with the camera beside the car had the route
+  running along the car's nose and off to the right of the map: the follower said full right. The car's own
+  direction is the white triangle in the disc at the arrow's place, and `minimap.heading` reads it by matching
+  the whole triangle (it is only a little longer than wide: 12.5 by 12.4 pixels at a 402-pixel minimap). On that
+  frame: 91 degrees, and the steering came out at -0.02. On 2,160 drawn arrows at three sizes, day and night:
+  worst error about 2 degrees, never the wrong corner. A recorded frame is too small to show the triangle (under
+  two pixels), so there the car is taken to point up the map.
+- The flight recorder also keeps the minimap at full size ten times a second (`maps/`), and the arrow reading.

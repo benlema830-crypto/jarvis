@@ -54,44 +54,99 @@ def find_picture(grays: np.ndarray) -> tuple[int, int, int, int] | None:
     return xs[0], ys[0], xs[1], ys[1]
 
 
+def quick_picture(gray: np.ndarray, frame_shape: tuple) -> tuple[float, float, float, float] | None:
+    """The picture's place from ONE grey frame, in that frame's pixels, or None when it cannot be told.
+
+    The stream is a 16:9 picture that sits on the bottom edge of the page with equal black bars left and right
+    (a maximised window), or fills everything (full screen). So the bars give the width and 16:9 gives the height.
+    `frame_shape` is the live frame's real size, for the proportions. A black screen, or bars that are not
+    equal (a dark night scene at one edge), give None.
+    """
+    h, w = gray.shape
+    dark = (gray < 12).mean(0) > 0.75                    # a bar column: mostly black (the toolbar is above it, a panel may sit on it)
+
+    def bar(cols: np.ndarray) -> int:
+        """How far the black bar reaches in from this edge. The outermost pixels may be the window's own border."""
+        start = next((i for i in range(max(2, round(0.02 * w))) if cols[i]), None)
+        if start is None:
+            return 0
+        rest = cols[start:]
+        return w if rest.all() else start + int(np.argmin(rest))
+
+    left, right = bar(dark), bar(dark[::-1])
+    if left < 0.02 * w and right < 0.02 * w:
+        left = right = 0                                 # full screen; a sliver of dark scenery at the edge is not a bar
+    if left + right > 0.5 * w or abs(left - right) > 0.015 * w:
+        return None
+    wide = (w - left - right) / w * frame_shape[1]       # the picture's real width in screen pixels
+    tall = wide * 9 / 16 / frame_shape[0] * h            # its height in this grey frame's rows
+    if tall > h * 1.01:
+        return None                                      # bars above and below instead: not a layout seen so far
+    return float(left), float(max(0.0, h - tall)), float(w - right), float(h)
+
+
 class PictureWatch:
     """Keeps track of where the game picture is while the pilot plays.
 
-    It starts from where the picture was in the recordings and moves only after three checks in a row agree on a
-    new place (the window was resized, the browser went full screen). `picture` is in recorded-frame pixels.
+    Two ways of telling. The quick one reads the black bars off single frames and is believed when three in a row
+    agree (a second and a half): going full screen is picked up at once. The slow one finds the part of the
+    window that changes over the last minute and a half, and takes three agreeing checks; it covers layouts the
+    quick one cannot read. `picture` is in recorded-frame pixels; `sure` says whether either has confirmed it
+    for the window as it is now, and until then nothing should be steered by positions inside the picture.
     """
 
     def __init__(self, start: tuple[float, float, float, float] = USUAL) -> None:
         self.picture = tuple(float(v) for v in start)
+        self.sure = False
         self._grays: collections.deque = collections.deque(maxlen=LOOKS)
+        self._quick: collections.deque = collections.deque(maxlen=3)
         self._shape, self._last_look, self._last_check, self._candidate, self._seen = None, -1e9, -1e9, None, 0
+        self._last_gray = -1e9
 
     def update(self, frame_bgr: np.ndarray, now: float) -> None:
         """Call with every live frame; it only looks once a second."""
         if frame_bgr.shape != self._shape:  # another window size: what was seen so far no longer applies
-            self._shape, self._candidate, self._seen = frame_bgr.shape, None, 0
+            self._shape, self._candidate, self._seen, self.sure = frame_bgr.shape, None, 0, False
             self._grays.clear()
-        if now - self._last_look < LOOK_EVERY:
+            self._quick.clear()
+        if now - self._last_look < (LOOK_EVERY if self.sure else LOOK_EVERY / 2):
             return
         self._last_look = now
-        small = cv2.resize(frame_bgr, (RECORD_SIZE[0] * FINE, RECORD_SIZE[1] * FINE), interpolation=cv2.INTER_AREA)
-        self._grays.append(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
-        if len(self._grays) < 30 or now - self._last_check < 10.0:
-            return
+        gray = cv2.cvtColor(cv2.resize(frame_bgr, (RECORD_SIZE[0] * FINE, RECORD_SIZE[1] * FINE), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        same = lambda a, b: a is not None and b is not None and max(abs(p - q) for p, q in zip(a, b)) <= CLOSE  # noqa: E731
+
+        quick = quick_picture(gray, frame_bgr.shape)
+        self._quick.append(tuple(v / FINE for v in quick) if quick else None)
+        agreed = len(self._quick) == 3 and all(same(q, self._quick[0]) for q in self._quick)
+        if agreed:
+            if not same(self._quick[-1], self.picture):
+                self._moved(self._quick[-1])
+            self.sure = True
+
+        if now - self._last_gray >= LOOK_EVERY:
+            self._last_gray = now
+            self._grays.append(gray)
+        if agreed or len(self._grays) < 30 or now - self._last_check < 10.0:
+            return      # the quick way is certain, or there is not enough to go on yet
         self._last_check = now
         found = find_picture(np.stack(self._grays))
         if found is not None:
             found = tuple(v / FINE for v in found)
-        same = lambda a, b: a is not None and b is not None and max(abs(p - q) for p, q in zip(a, b)) <= CLOSE  # noqa: E731
-        if found is None or same(found, self.picture):
+        if found is None:
             self._candidate, self._seen = None, 0
+        elif same(found, self.picture):
+            self._candidate, self._seen, self.sure = None, 0, True
         elif same(found, self._candidate):
             self._seen += 1
             if self._seen >= 3:
-                print(f"the game picture moved to x {found[0]:.0f}-{found[2]:.0f}, y {found[1]:.0f}-{found[3]:.0f}", flush=True)
-                self.picture, self._candidate, self._seen = found, None, 0
+                self._moved(found)
+                self._candidate, self._seen, self.sure = None, 0, True
         else:
             self._candidate, self._seen = found, 1
+
+    def _moved(self, to: tuple) -> None:
+        print(f"the game picture is at x {to[0]:.0f}-{to[2]:.0f}, y {to[1]:.0f}-{to[3]:.0f} of {RECORD_SIZE[0]} x {RECORD_SIZE[1]}", flush=True)
+        self.picture = tuple(float(v) for v in to)
 
     def cut(self, frame_bgr: np.ndarray) -> np.ndarray:
         """The game picture out of a live frame of any size."""
