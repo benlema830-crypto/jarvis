@@ -137,8 +137,18 @@ class Pilot:
 
     # --- director ---------------------------------------------------------------------------
     def director(self) -> None:
+        warm_at = -1e9
         while self.running:
             if self.paused or self.frame is None:
+                # Waiting for the hand-over. The vision model drops out of the graphics card when it is not asked
+                # anything for a while, and loading it again takes 40 seconds: ask it something every two minutes,
+                # so the car moves the moment the wheel is handed over.
+                if self.paused and self.frame is not None and time.perf_counter() - warm_at > 120:
+                    warm_at = time.perf_counter()
+                    try:
+                        director_mod.decide(self.frame, self.goal, [], "", 0, self.width)
+                    except Exception:
+                        pass
                 time.sleep(0.1)
                 continue
             frame = self.frame
