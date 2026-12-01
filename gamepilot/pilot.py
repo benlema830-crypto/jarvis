@@ -302,7 +302,7 @@ class Pilot:
                 lx, by = plan.steer, "route"
                 if speed is not None:
                     target = min(self.cruise * it.rt / 0.65, plan.limit)
-                    rt, brake = route.pedals(speed, target, self.max_gas)
+                    rt, brake = route.pedals(speed, target, self.max_gas, lx)
                     lt = max(lt, brake)
                 else:
                     rt = 0.6 * it.rt   # blind to its own speed: gently

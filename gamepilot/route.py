@@ -28,13 +28,22 @@ ACROSS_PER_M = 7.5 / 402    # and a metre across it this wide (a 3.7 m lane is t
 FAR_EDGE = 0.80             # nothing beyond this share of the way to the horizon is used: one pixel is many metres there
 NEAR_CORNERS = 0.5          # the speed is read from corners no further up than half way to the horizon (about 45 m)
 
-LOOK_TIME, LOOK_MIN, LOOK_MAX = 0.9, 6.0, 40.0   # aim where the car will be in this many seconds, within these metres
-#                                                  (aiming far at low speed cuts street corners: that is where the lamp posts are)
-LOOK_BLIND = 10.0           # the aim distance when the speed is not known
+# Aim where the car will be in LOOK_TIME seconds, within these metres. This is the setting that decides between
+# calm and wild. The second live drive (2026-11-30, run 20261130-215132) had 0.9 s and 6 m: the wheel went from
+# lock to lock every three seconds and the car swung several lanes each way, because what it sees is about half a
+# second old by the time the wheel has answered (the stream, the game's own slow steering) and it kept correcting
+# for where it had been. A simulator with that delay showed the same and was used to choose these (README.md).
+LOOK_TIME, LOOK_MIN, LOOK_MAX = 1.8, 8.0, 45.0
+LOOK_BLIND = 16.0           # the aim distance when the speed is not known
 FULL_LOCK = 7.0             # metres: the tightest circle the car turns with the stick hard over (first guess)
+STEER_GAIN = 1.3            # how much of that turning is asked for
+MOST_WHEEL = 0.85           # never quite full lock: with the gas on, full lock span the car round on the spot
+AHEAD_OF_ITSELF = 0.5       # seconds: steer for where the car will be this much later (the delay in the loop)
 SIDE_PULL, STOP_PULL = 2.6, 4.0   # m/s^2: how hard it may corner, and how hard it plans to brake for the route's end
 NEAR, STEP = 8.0, 3.0       # the path is checked from this many metres ahead (or 0.8 s of driving), at points this far apart
-IN_LANE = 0.8               # metres to either side of the line that need no turning at all
+IN_LANE = 1.5               # metres to either side of the line that are no reason to slow down
+CORNER_REACH, EASE_PULL = 45.0, 2.5   # corners are looked for this far ahead, and slowed for at this many m/s^2
+CORNER_PULL = 1.2           # m/s^2 sideways through a corner: slower than an open bend, so that it can aim nearer and cut less
 SMOOTH = 0.12               # seconds the steering is eased over
 HOLD = 0.4                  # seconds the last plan is kept when the line drops out of sight for a moment
 MAX_OFF = 12.0              # metres: a line that starts further from the car than this is not followed
@@ -103,13 +112,19 @@ def path_of(minimap: np.ndarray, arrow: tuple[float, float]) -> tuple[np.ndarray
     return path, ends and bool(keep[-1]), turn, nose is not None
 
 
-def plan(minimap: np.ndarray, arrow: tuple[float, float], speed: float | None = None) -> Plan:
-    """What to do about the route in one minimap picture. `speed` (m/s) sets how far ahead it aims."""
-    got = path_of(minimap, arrow)
-    if got is None:
-        return Plan()
-    path, ends, turn, read_arrow = got
+def decide(path: np.ndarray, ends: bool, speed: float | None, steering: float = 0.0) -> Plan:
+    """Steering and speed limit for a path given in metres from the car (right, ahead), in order along the route.
+    `steering` is what the wheel is being told now (-1..1)."""
     start = path[0]
+    if speed and AHEAD_OF_ITSELF > 0:
+        # What is seen is already old when the wheel answers (the stream, the game's own slow steering). Steer for
+        # where the car will be by then: moved on along the circle it is turning now.
+        gone = speed * AHEAD_OF_ITSELF
+        turned = gone * steering / (FULL_LOCK * (1 + speed / 18.0))
+        c, s_ = math.cos(turned), math.sin(turned)
+        moved = path - np.array([gone * math.sin(turned / 2), gone * math.cos(turned / 2)])
+        path = np.stack([moved[:, 0] * c - moved[:, 1] * s_, moved[:, 0] * s_ + moved[:, 1] * c], 1)
+        path = path[np.argmax(path[:, 1] > 0.5):] if (path[:, 1] > 0.5).any() else path[-2:]
     line = np.vstack([[0.0, 0.0], path])                         # from the car to where the line begins, then along it
     seg = np.hypot(*np.diff(line, axis=0).T)
     run = np.concatenate([[0.0], np.cumsum(seg)])                # metres along it
@@ -140,10 +155,33 @@ def plan(minimap: np.ndarray, arrow: tuple[float, float], speed: float | None = 
             limit = min(limit, math.sqrt(SIDE_PULL / max(float(turn_needed.max()), 1 / 600)))
         if (~ahead).any():
             limit = min(limit, 5.0)                                                # the route doubles back: a U-turn
+    # A street corner is tighter than any circle from here to beyond it, so the nearer stretch (where the map is
+    # sharp enough) is also checked for how quickly the line itself changes direction, with room to slow down.
+    close = np.arange(0.0, min(length, CORNER_REACH) + 1e-6, STEP)
+    if len(close) > 5:
+        spots = np.stack([at(m) for m in close])
+        way = np.unwrap(np.arctan2(spots[2:, 0] - spots[:-2, 0], spots[2:, 1] - spots[:-2, 1]))   # direction over 6 m
+        for k in range(len(way) - 3):
+            bend = abs(way[k + 3] - way[k]) / (3 * STEP)                                 # 1/metres
+            if bend > 1 / 60:
+                through = math.sqrt(CORNER_PULL / bend)
+                limit = min(limit, math.sqrt(through ** 2 + 2 * EASE_PULL * max(0.0, close[k + 2] - 3.0)))
     if ends:
         limit = min(limit, math.sqrt(2 * STOP_PULL * max(0.0, length - 6.0)))      # and to a stop a little short of the end
-    steer = float(np.clip(FULL_LOCK * curve, -1.0, 1.0))
-    return Plan(True, steer, curve, float(limit), length, look, float(start[0]), turn, read_arrow, ends, path)
+    steer = float(np.clip(STEER_GAIN * FULL_LOCK * curve, -MOST_WHEEL, MOST_WHEEL))
+    return Plan(True, steer, curve, float(limit), length, look, float(start[0]), 0.0, False, ends, path)
+
+
+def plan(minimap: np.ndarray, arrow: tuple[float, float], speed: float | None = None, steering: float = 0.0) -> Plan:
+    """What to do about the route in one minimap picture. `speed` (m/s) sets how far ahead it aims; `steering`
+    is what the wheel is being told now."""
+    got = path_of(minimap, arrow)
+    if got is None:
+        return Plan()
+    path, ends, turn, read_arrow = got
+    out = decide(path, ends, speed, steering)
+    out.heading, out.arrow = turn, read_arrow
+    return out
 
 
 class Speed:
@@ -203,14 +241,18 @@ class Speed:
         return self.value
 
 
-def pedals(speed: float, target: float, most_gas: float = 1.0) -> tuple[float, float]:
-    """(gas, brake), each 0..1, to bring the car from `speed` to `target` (m/s)."""
+def pedals(speed: float, target: float, most_gas: float = 1.0, steer: float = 0.0) -> tuple[float, float]:
+    """(gas, brake), each 0..1, to bring the car from `speed` to `target` (m/s). `steer` is the wheel, -1..1."""
     short = target - speed
     if short < -1.0:
-        return 0.0, float(np.clip(0.14 * (-short - 1.0) + 0.1, 0.0, 0.9))
+        return 0.0, float(np.clip(0.12 * (-short - 1.0) + 0.08, 0.0, 0.9))
     if short < 0.0:
         return 0.0, 0.0                                                             # a little fast: just lift
-    return float(np.clip(0.2 + 0.07 * short, 0.0, most_gas)), 0.0
+    gas = 0.18 + 0.05 * short
+    if speed < 2.0:
+        gas = min(gas, 0.35)                # pulling away: gently, or a strong car spins its wheels
+    gas = min(gas, 0.6 - 0.3 * abs(steer))  # and less with the wheel turned (0.5 of gas at full lock span it round on the spot)
+    return float(np.clip(gas, 0.0, most_gas)), 0.0
 
 
 class Driver:
@@ -226,7 +268,7 @@ class Driver:
         """`picture` is the game picture (any size), `now` a clock in seconds. .seen says whether there is a route."""
         self.map = M.crop(picture)
         arrow = M.arrow_in(picture.shape)
-        seen = plan(self.map, arrow, self.speed)
+        seen = plan(self.map, arrow, self.speed, self.plan.steer if self.plan.seen else 0.0)
         self.speed = self._speedo.take(self.map, arrow, seen.heading if seen.seen else (M.heading(self.map, arrow) or 0.0), now)
         step = 0.2 if self._at is None else min(0.2, max(0.0, now - self._at))
         self._at = now

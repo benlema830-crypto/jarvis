@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import math
 import unittest
 
 import cv2
@@ -193,6 +194,102 @@ class Driving(unittest.TestCase):
         d.act(route, 0.0)
         self.assertTrue(d.act(bare, 0.2).seen)
         self.assertFalse(d.act(bare, 0.2 + R.HOLD + 0.1).seen)
+
+
+def simulate(path: np.ndarray, start: tuple[float, float, float], delay: float = 0.35, lag: float = 0.3, lock: float = 7.0,
+             seconds: float = 40.0, cruise: float = 12.0) -> dict:
+    """A car follows `path` (metres east, north) with the pilot's own steering, speed limit and pedals, seeing the
+    path as the pilot does: from 8 m ahead, in its own frame, with its speed known a third of a second late. The
+    wheel answers `delay` seconds late and then eases over `lag` seconds, as through the stream and the game.
+    Returns how far it strayed (after the first 6 s), how often the wheel changed side, and whether it got there."""
+    dt = 1 / 30
+    x, y, th, v, wheel, cmd, limit = start[0], start[1], start[2], 0.0, 0.0, 0.0, 99.0
+    along = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(path, axis=0).T))])
+    wheel_queue, speed_queue = [0.0] * max(1, round(delay / dt)), [0.0] * 10
+    near, strayed, flips, last_side, t, full_lock_time = 0, [], 0, 0, 0.0, 0.0
+    while t < seconds and near < len(path) - 12:
+        d = np.hypot(path[near:near + 80, 0] - x, path[near:near + 80, 1] - y)
+        near += int(np.argmin(d))
+        if t > 6.0:
+            strayed.append(float(d.min()))
+        first, last = int(np.searchsorted(along, along[near] + 8.0)), int(np.searchsorted(along, along[near] + 150.0))
+        seen = path[first:last:3] - (x, y)
+        car = np.stack([seen[:, 0] * math.cos(th) - seen[:, 1] * math.sin(th), seen[:, 0] * math.sin(th) + seen[:, 1] * math.cos(th)], 1)
+        speed_queue.append(v)
+        read = speed_queue.pop(0)
+        want = 0.0
+        if len(car) >= 2:
+            p = R.decide(car, last >= len(path) - 1, read, cmd)
+            want, limit = p.steer, min(p.limit, limit + 6.0 * dt)
+        cmd += (1 - math.exp(-dt / R.SMOOTH)) * (want - cmd)
+        gas, brake = R.pedals(read, min(cruise, limit), 0.6, cmd)
+        wheel_queue.append(cmd)
+        wheel += (1 - math.exp(-dt / lag)) * (wheel_queue.pop(0) - wheel)
+        curve = float(np.clip(wheel / (lock * (1 + v / 18.0)), -9.0 / max(v * v, 1.0), 9.0 / max(v * v, 1.0)))
+        v = max(0.0, v + dt * (7.0 * gas - 9.0 * brake - 0.25 - 0.004 * v * v))
+        th += v * curve * dt
+        x, y, t = x + v * math.sin(th) * dt, y + v * math.cos(th) * dt, t + dt
+        side = 1 if cmd > 0.15 else -1 if cmd < -0.15 else 0
+        flips += bool(side and last_side and side != last_side)
+        last_side = side or last_side
+        full_lock_time += dt * (abs(cmd) > 0.95)
+    return {"strayed": max(strayed) if strayed else 0.0, "flips_a_second": flips / max(t, dt), "arrived": near >= len(path) - 14,
+            "full_lock": full_lock_time}
+
+
+def road(*parts: tuple) -> np.ndarray:
+    """A road from parts: ("straight", metres) or ("turn", radius, radians; + = right). Points a metre apart."""
+    pts, h = [(0.0, 0.0)], 0.0
+    for part in parts:
+        if part[0] == "straight":
+            for _ in range(int(part[1])):
+                pts.append((pts[-1][0] + math.sin(h), pts[-1][1] + math.cos(h)))
+        else:
+            steps = max(2, int(abs(part[2]) * part[1]))
+            for _ in range(steps):
+                h += part[2] / steps
+                pts.append((pts[-1][0] + math.sin(h) * abs(part[2]) * part[1] / steps, pts[-1][1] + math.cos(h) * abs(part[2]) * part[1] / steps))
+    return np.array(pts)
+
+
+class WithTheStreamsDelay(unittest.TestCase):
+    """The second live drive (2026-11-30) swung from lock to lock every three seconds: it aimed 6 m ahead and
+    corrected for where it had been half a second before. These hold the settings to what a delayed car can follow."""
+
+    def test_it_settles_onto_the_line_from_four_metres_off_without_swinging(self):
+        for delay, lag in ((0.25, 0.25), (0.45, 0.35)):
+            got = simulate(road(("straight", 300)), (4.0, 0.0, 0.25), delay, lag)
+            self.assertTrue(got["arrived"], (delay, got))
+            self.assertLess(got["strayed"], 3.0, (delay, got))
+            self.assertLess(got["flips_a_second"], 0.2, (delay, got))
+            self.assertLess(got["full_lock"], 1.0, (delay, got))
+
+    def test_the_settings_of_the_bad_drive_do_swing(self):
+        # so that this test would notice them coming back
+        keep = R.LOOK_TIME, R.LOOK_MIN, R.STEER_GAIN, R.AHEAD_OF_ITSELF
+        try:
+            R.LOOK_TIME, R.LOOK_MIN, R.STEER_GAIN, R.AHEAD_OF_ITSELF = 0.9, 6.0, 1.0, 0.0
+            bad = simulate(road(("straight", 300)), (4.0, 0.0, 0.25), 0.45, 0.35)
+        finally:
+            R.LOOK_TIME, R.LOOK_MIN, R.STEER_GAIN, R.AHEAD_OF_ITSELF = keep
+        good = simulate(road(("straight", 300)), (4.0, 0.0, 0.25), 0.45, 0.35)
+        self.assertGreater(bad["flips_a_second"], 2 * good["flips_a_second"] + 0.1)
+
+    def test_a_street_corner_a_bend_and_a_ramp(self):
+        for name, parts, most in (("corner left", (("straight", 90), ("turn", 9, -math.pi / 2), ("straight", 100)), 3.0),
+                                  ("corner right", (("straight", 90), ("turn", 9, math.pi / 2), ("straight", 100)), 3.0),
+                                  ("s bend", (("straight", 60), ("turn", 45, 0.9), ("turn", 45, -1.8), ("turn", 45, 0.9), ("straight", 60)), 2.0),
+                                  ("ramp", (("straight", 60), ("turn", 38, -math.pi), ("straight", 60)), 2.0)):
+            got = simulate(road(*parts), (0.0, 0.0, 0.0), seconds=60.0)
+            self.assertTrue(got["arrived"], (name, got))
+            self.assertLess(got["strayed"], most, (name, got))
+            self.assertLess(got["flips_a_second"], 0.2, (name, got))
+
+    def test_a_car_that_turns_less_or_more_than_assumed_still_gets_round(self):
+        for lock in (5.0, 9.0):
+            got = simulate(road(("straight", 60), ("turn", 45, 0.9), ("turn", 45, -1.8), ("straight", 60)), (0.0, 0.0, 0.0), lock=lock, seconds=60.0)
+            self.assertTrue(got["arrived"], (lock, got))
+            self.assertLess(got["strayed"], 3.5, (lock, got))
 
 
 if __name__ == "__main__":

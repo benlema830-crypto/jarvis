@@ -348,3 +348,33 @@ the cyan line. From the flight recorder:
 
 Guesses still in it: the car's tightest turning circle (7 m), a metre across the road being 7.5 pixels at the car
 (from the line being a lane wide), and the sideways pull it allows. None has been driven yet.
+
+## The second route drive swung from lock to lock (2026-11-30, 21:51), and how it was retuned
+
+Run `20261130-215132`, 40 s at the wheel. The owner: "terrible, jerking back and forth and swerving everywhere".
+The flight recorder agrees: the wheel was at full lock 52% of the time and changed side every three seconds, the
+line swung 6 to 10 m to either side of the car, and the car's direction on the map swung a radian each way.
+
+- **Cause.** `route.py` as first written aimed where the car would be in 0.9 s, 6 m at least. What the pilot sees
+  is about half a second old by the time the wheel has answered (the stream, the pilot's own smoothing, the
+  game's slow steering), so it corrected for where the car had been, overshot, and corrected back. The first
+  follower had aimed about 30 m ahead, which is why it was calm. On top of that it pulled away at half gas with
+  the wheel at full lock, which spins a strong car on the spot.
+- **A simulator instead of another guess.** A car with a late, sluggish wheel follows test roads through the
+  pilot's own steering, speed limit and pedals (`test_route.simulate`, and a wider version used for the search:
+  five different cars by turning circle and delay, six roads). The settings of the bad drive: wheel changing side
+  up to 0.54 times a second, 4 of 30 roads not finished. Chosen after the search: aim 1.8 s ahead and 8 m at least,
+  steer for where the car will be half a second on (`AHEAD_OF_ITSELF`), never beyond 0.85 of full lock, corners
+  taken at 1.2 m/s2 sideways with braking from 45 m out. All 30 roads finished, wheel changing side at most 0.22
+  times a second, typically within 0.8 m of the line.
+- **What the simulator says it still does**: cuts or overshoots a tight street corner by about 1.5 m with the
+  usual delay and 3 m with a long one. Aiming far enough ahead to be calm means cutting corners; it takes them
+  slowly instead. The next step for corners is to steer by the line's own curve as well as by the aim point.
+- **Pedals**: at most 0.35 gas below 2 m/s, less gas the more the wheel is turned, brake from 1 m/s over the target.
+- On the first drive's own minimaps the new steering is the same size as the first follower's (0.24 against 0.23
+  on average); the speed it allows there is 7.6 m/s in the middle (27 km/h), so it will drive slowly.
+- 21 tests in `test_route` now, four of them closed-loop drives with the delay, one of which checks that the bad
+  drive's settings do swing.
+
+The simulator's car is a guess too (turning circle 5 to 9 m, delay 0.25 to 0.45 s, a wheel that eases over 0.25 to
+0.45 s). It was tuned so the answer does not depend on which of those is true.
