@@ -8,7 +8,10 @@ the owner takes over.
     python -m gamepilot.pilot --goal "drive to the yellow marker on the minimap"
     python -m gamepilot.pilot --dry --title "^XBOX$"     # no controller: print decisions only
 
-F10 pauses and resumes, F12 ends. Touching a real controller pauses for three seconds.
+Clicking both sticks of the owner's controller at once hands the wheel over and takes it back; touching that
+controller at all makes the pilot let go for three seconds. F10 (pause, resume) and F12 (end) work too, but in a
+browser F10 moves the focus to the browser's own menu and the stream page then stops passing the controller on
+until it is clicked, so with the stream in Edge use the sticks.
 The same controls are on http://127.0.0.1:7790 (GET /status, POST /goal /pause /resume /stop).
 """
 from __future__ import annotations
@@ -32,6 +35,7 @@ from .picture import RECORD_SIZE, PictureWatch
 
 DATA = pathlib.Path(__file__).resolve().parent.parent / "data" / "gamepilot"
 VK_F10, VK_F12 = 0x79, 0x7B
+BOTH_STICKS = 0x00C0  # XInput: left and right stick pressed in
 MAX_HOLD = 1.5  # seconds the hands will hold one decision without a newer one
 # "Stuck" is: he chose to move and the picture stayed the same. The backing-out reflex needs that this many choices
 # in a row (about 3 s), and nothing counts in the first seconds after he takes the controller or after a reflex.
@@ -227,6 +231,7 @@ class Pilot:
                 print("driving model loaded: it steers while he drives and no route is set", flush=True)
         done_taps: Intent | None = None
         keys = {VK_F10: False, VK_F12: False}
+        both_down = False
         last = time.perf_counter()
         while self.running:
             now = time.perf_counter()
@@ -241,6 +246,12 @@ class Pilot:
                 keys[vk] = down
             if self.owner_playing():
                 self.takeover_until = now + 3.0
+            clicked = any((s["buttons"] & BOTH_STICKS) == BOTH_STICKS for s in
+                          (xinput.read(slot) for slot in xinput.connected() if slot not in self.virtual_slots) if s)
+            if clicked and not both_down:   # the owner's own switch: no keyboard, so the stream keeps the focus
+                self.paused = not self.paused
+                print("paused by the owner's sticks" if self.paused else "handed over by the owner's sticks", flush=True)
+            both_down = clicked
             it = self.intent
             frame = self.frame
             live = (not self.paused and now >= self.takeover_until and frame is not None
