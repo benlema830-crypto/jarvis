@@ -137,7 +137,7 @@ class Pilot:
 
     # --- director ---------------------------------------------------------------------------
     def director(self) -> None:
-        warm_at = -1e9
+        warm_at, ready = -1e9, False
         while self.running:
             if self.paused or self.frame is None:
                 # Waiting for the hand-over. The vision model drops out of the graphics card when it is not asked
@@ -147,8 +147,11 @@ class Pilot:
                     warm_at = time.perf_counter()
                     try:
                         director_mod.decide(self.frame, self.goal, [], "", 0, self.width)
-                    except Exception:
-                        pass
+                        if not ready:
+                            ready = True
+                            print("READY: press F8 to hand over the wheel", flush=True)
+                    except Exception as e:
+                        print(f"the vision model did not answer ({e}); trying again in two minutes", flush=True)
                 time.sleep(0.1)
                 continue
             frame = self.frame
@@ -384,9 +387,10 @@ class Pilot:
                     continue
                 owner = next((s for s in (xinput.read(slot) for slot in xinput.connected() if slot not in self.virtual_slots) if s), None)
                 now = time.perf_counter()
-                if not self.paused or (owner and (owner["buttons"] or max(abs(owner["lx"]), owner["lt"], owner["rt"]) > 0.25)):
+                driving = owner and (owner["buttons"] or max(abs(owner["lx"]), owner["lt"], owner["rt"]) > 0.25)
+                if not self.paused or (driving and self.out["seen"]):   # while paused, only the owner following a route is worth keeping
                     idle_since = now
-                if now - idle_since > 5.0:   # paused and nobody driving: nothing worth keeping
+                if now - idle_since > 5.0:   # paused and nothing to learn from
                     continue
                 name = f"{n:07d}.jpg"
                 cv2.imwrite(str(folder / "frames" / name), cv2.resize(frame, RECORD_SIZE, interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 85])
