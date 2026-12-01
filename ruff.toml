@@ -1,7 +1,7 @@
 # Lint for likely bugs, not style. Formatting, import order and broad excepts are left alone on purpose.
 # Run: .venv\Scripts\python.exe -m ruff check .
 target-version = "py312"
-extend-exclude = ["vendor"]  # third-party code; data/ and models/ are already skipped through .gitignore
+extend-exclude = ["vendor", "_vendor"]  # third-party code; data/ and models/ are already skipped through .gitignore
 
 [lint]
 select = [

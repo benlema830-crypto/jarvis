@@ -1,0 +1,149 @@
+# Game pilot
+
+Jarvis plays a console game (first: GTA VI on the Xbox Series S) through Xbox Remote Play.
+Started 2026-11-30. A separate process with its own environment, so nothing here can break the assistant.
+
+## How it is wired
+
+| Part | File | What it does |
+| --- | --- | --- |
+| Picture | `capture.py` | Finds the Remote Play window (the Xbox app's window is titled `XBOX`) and grabs it from the screen. 75 grabs a second at 1080p. |
+| Controller | `pad.py` | A virtual Xbox 360 controller through the ViGEmBus driver. Windows and the Xbox app treat it as a real one. |
+| Real controllers | `xinput.py` | Reads the XInput slots: proves the virtual one is live, and notices the owner picking theirs up. |
+| Director | `vlm.py`, `games/gta6.py` | The local vision model (Jarvis's Ollama on 11435, `huihui_ai/qwen3.5-abliterated:9b`) reads a frame and answers with what the controller should do next. |
+| Loop | `pilot.py` | Eyes, director and hands on three threads; hotkeys; control on `127.0.0.1:7790`. |
+| Tools | `check.py`, `shot.py`, `click.py`, `latency.py` | Self-check, a picture of a window, a click in a window, press-to-picture delay. |
+
+Run from the repository folder with `gamepilot\.venv\Scripts\python.exe -m gamepilot.<name>`.
+
+## Rules the loop keeps
+
+- The controller is only driven while the stream window is in front (the Xbox app ignores it otherwise).
+- A decision is held for at most 1.5 s; with no newer one the controller goes neutral.
+- F10 pauses, F12 ends. Any input on a real controller pauses the pilot for three seconds.
+- Decisions go to `data/gamepilot/session-*.jsonl`, with a frame every 20 decisions.
+- Story mode only. Automated play in GTA Online breaks Rockstar's rules and can get the account banned.
+
+## Setup notes
+
+- ViGEmBus 1.22.0 was installed with `winget install ViGEm.ViGEmBus`.
+- `vgamepad` is copied into `_vendor/` and must not be installed with pip: its installer opens an older
+  ViGEmBus setup wizard and waits on it. `.venv` holds the other packages: dxcam, opencv-python-headless, numpy,
+  pillow, mss, pywin32, httpx.
+- The local vision model takes about 5 GB of the 16 GB graphics memory.
+
+## Measured on 2026-11-30
+
+- Virtual controller: read back exactly through XInput.
+- Director: about 0.9 s a decision at frame width 640 (0.3 s for a one-sentence answer).
+- Print-only run against the Xbox app's home page: the loop works, and the 9B model's choices were poor
+  (it wrote "d-pad" while setting the sticks, and repeated itself). It is the baseline, not the goal.
+- Not measured yet: press-to-picture delay, and anything in the game. Remote Play's own test failed in the
+  Xbox app ("Try again in a bit") and wants the owner at the console.
+
+## The brain, rebuilt later on 2026-11-30
+
+- `director.py` replaced the first director. The small model no longer invents stick positions: it writes what it
+  sees, then picks a steer, a speed and at most one button from lists, and code turns that into the controller.
+  Getting in or out of a vehicle only happens when the goal or the coach asked for it.
+- `strategist.py` is the coach: Claude (`claude -p --model sonnet`, on the Claude plan, the API key removed from
+  its environment) looks about every 20 s, sooner when he is stuck, and its one or two sentences go into the
+  director's prompt. One call took 6.7 s.
+- The loop counts "stuck": he chose to move and the picture did not change. Two in a row and the director is told.
+- `evalframes.py` scores the director on 16 real GTA VI frames in `data/gamepilot/footage` (from a YouTube
+  free-roam video, labelled by eye). First director: the same output on every frame (a slight right, and on foot
+  it held aim and fire and tapped Y), 1.0 s a decision. New director: situation right on 14 of 15, no bad steers
+  on the 5 checked, 0.58 s a decision.
+- Whole loop, print-only, on the footage playing in a window: 60 decisions in 34 s, and the director changed
+  course when the coach spoke. None of this has held a controller in the live game yet.
+- Remote Play: Rockstar says GTA VI supports it; guides say it has to be the web page (xbox.com/remoteplay) and
+  not the Xbox PC app. That page reported "Remote features must be enabled" on the console.
+- The game's HUD, from the footage: minimap is a rounded rectangle at the bottom left, wanted stars top right,
+  button prompts bottom right.
+
+## First live session (2026-11-30, evening)
+
+- The stream that works is the web page in Edge: `https://play.xbox.com/remoteplay/<console id>`, window title
+  `Play XBOX ... Microsoft Edge`. Reloading it lands on a Microsoft "Choose an account" page first.
+- The page only takes a controller after a button press, and says "Connect a controller" until then. Run
+  `python -m gamepilot.padserver` first and leave it running: it holds one virtual controller, and the pilot uses
+  it (`padserver.RemotePad`) when it is up.
+- Proven: the virtual controller reaches the console (the Xbox button opened the guide, B closed it).
+- Not working yet: GTA VI ignored it (Start and the camera stick did nothing). The game was started with the
+  owner's own controller and is bound to that one. To try next: turn the owner's controller off so the game asks
+  for a controller, then press A on the virtual one; or start the game from the stream with the virtual one.
+- Never press `guide` from the PC: Windows opens the Game Bar and takes the focus off the stream.
+- The first `latency.py` reading (833 ms, 3 of 12 flicks) was noise: the game was not taking the controller.
+
+## What makes him good (the plan)
+
+1. Live stream, then `latency.py`, then check `games/gta6.py` against the game's own controls screen.
+2. Fast reflexes that need no language model: follow the minimap route line when driving, lock-on aiming.
+3. A stronger director for the slow decisions (what to do next, reading mission text), the local model for the quick ones.
+4. Record the owner's own play (frames plus their controller through `xinput.py`) to train or tune an action model.
+   Candidates read on 2026-11-30: NVIDIA NitroGen (gamepad actions from frames, research licence) and
+   miHoYo's GameScaling (Apache 2.0, keyboard and mouse).
+5. A `play_game` tool in `tools.py` so it starts and stops by voice. Not added yet.
+
+## The driving model (rebuilt 2026-11-30, late evening)
+
+The fast part of the plan: a model that looks at the picture and steers, 30 times a second, while the director
+only says how fast he may go.
+
+| Step | Command | What it does |
+| --- | --- | --- |
+| Record | `python -m gamepilot.recorder` | The owner drives through the stream with their own controller on this PC. Frames (384 x 216) and the controller, 20 times a second, into `data/gamepilot/recordings/<time>/`. |
+| Train | `python -m gamepilot.trainer` | All recordings into `data/gamepilot/models/drive.pt` and `drive.json`. About a minute for half an hour of recording, half that once the pictures are cached. |
+| Play | `python -m gamepilot.pilot` | Loads the model when it passed (`policy.py`). `--no-model` leaves the steering to the director. |
+| Check | `python -m unittest gamepilot.test_trainer` | The trainer's own logic. Run with `gamepilot\.venv`. |
+
+How it is built (`drivenet.py` holds everything the trainer and the pilot must share):
+
+- **Eyes that are never trained.** The picture is read by DINOv2 small (Meta, Apache 2.0, 90 MB, downloaded once
+  into `data/gamepilot/models/hub`), cut off after its 9th layer, at 392 x 224. It gives a 5 x 8 grid of features.
+  Only a small head on top is trained on the recordings.
+- **The target is the average stick over the next 0.4 s**, not the stick at one instant: the owner steers in taps
+  (half of them 0.2 s or shorter). Four more 0.2 s steps out to one second are learned alongside as practice.
+- **Every picture is also used mirrored** with the steering reversed.
+- **Only driving counts**: on the gas or brake, and still so a quarter second before and a fifth after. Steering is
+  not learned from moments with the brake down. A pause in the recording (F10) is never bridged.
+- **The game picture is found, not assumed.** The browser's toolbar and the black bars never change and the game
+  does, so the picture is the part of the frame that varies (`find_picture`). The pilot starts from where it was
+  in the latest recording and moves it when the window is resized (noticed after about 50 s in a simulation).
+- **The pilot's frame is made to look recorded** first (same size, same JPEG compression). Same pictures through
+  the pilot's path and the trainer's path: steering agrees to 0.999, and one frame takes 7 ms.
+- **The honest score** comes from five rounds: each holds back a fifth of the one-minute blocks, trains on the rest
+  and is scored on what it never saw. The saved model is then trained on everything.
+- **The gate**: it may drive when it explains at least 20% of the owner's steering on held-back driving. This is
+  the first trainer's rule ("beat always doing the average by a fifth") on squared error. Plain error was the
+  wrong ruler for tap steering: never steering at all scored close to best on it.
+
+Measured on the one recording there is (28 minutes, 18.9 of them driving), all on held-back driving:
+
+| | Turn direction right on firm turns | Steering explained |
+| --- | --- | --- |
+| First trainer (small network from the pixels up, stick 0.2 s later) | 54% to 62% over the five parts | below zero: worse than always doing the average |
+| ResNet-18 trained end to end, pretrained | 66% (one part) | 0% |
+| Frozen DINOv2, last layer, 224 x 126 | 72% | 12% |
+| Frozen DINOv2, 9th layer, 392 x 224 (what is used) | 78% (71% to 82%) | 22% (13% to 30%) |
+
+What else was tried and did not help: two frames instead of one, a branch that reads the minimap, the larger
+DINOv2 base model, a finer feature grid, an even larger picture, picking a steering bin instead of a number,
+a larger or smaller head, more epochs.
+
+What the numbers do not say:
+
+- **It has not driven in the game.** Everything above is agreement with the owner's stick on recorded frames.
+- It passes the gate narrowly (22% against 20%), and one of the five held-back parts scored 13%.
+- It mostly reads what the car is already doing: a frame tells it the owner's steering of the last 0.4 s better
+  (correlation 0.43) than the next 0.4 s (0.37), and steering one second ahead hardly at all (0.16). Expect it to
+  hold a turn better than it starts one. (Measured with the last-layer features.)
+- On firm turns it turns 39% as hard as the owner did. That is what an unsure model does; if he runs wide in
+  corners in the game, that is the first thing to look at.
+- The score still rises with more recording: 12% explained on a quarter of it, 16% on half, 20% on three
+  quarters, 22% on all. More driving is what helps most. A waypoint set and the route followed on roads should
+  help more than free roaming, because then the picture says where the car is going.
+
+Disk: the cache of read pictures in `data/gamepilot/cache` takes about 1.4 GB per half hour of recording and can
+be deleted at any time (the next training reads the pictures again). The first small network is kept as
+`data/gamepilot/models/drive-v1-20261130.pt`; nothing loads it.
