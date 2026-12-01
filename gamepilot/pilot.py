@@ -300,7 +300,9 @@ class Pilot:
         if self.use_coach:
             threading.Thread(target=self.coaching, args=(self.coach_every,), daemon=True).start()
         if seconds:
-            threading.Timer(seconds, lambda: setattr(self, "running", False)).start()
+            timer = threading.Timer(seconds, lambda: setattr(self, "running", False))
+            timer.daemon = True  # or the process lives on until it fires, after F12 or /stop already ended the run
+            timer.start()
         try:
             self.hands()
         except KeyboardInterrupt:
