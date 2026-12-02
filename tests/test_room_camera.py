@@ -19,12 +19,15 @@ def jpeg(size=(2880, 1616)):
 
 
 class LookTest(unittest.TestCase):
+    def setUp(self):
+        room_camera._aimed = ("room", 0.0)   # resting on the whole room, as the camera does when left alone
+
     def test_the_brain_gets_the_picture_shrunk_and_told_where_it_is_from(self):
         with mock.patch.object(room_camera, "picture", return_value=jpeg()), \
                 mock.patch.object(room_camera, "_state", return_value="day"):
             image, words = room_camera.look()
         self.assertEqual(image["source"]["media_type"], "image/jpeg")
-        self.assertIn("shelf in the corner", words["text"])
+        self.assertIn("bookcase in the window corner", words["text"])
         self.assertNotIn("night vision", words["text"])
 
     def test_night_vision_is_said_so_colours_arent_guessed(self):
@@ -40,6 +43,33 @@ class LookTest(unittest.TestCase):
             self.assertEqual(room_camera.look(), reason)
         with mock.patch.object(room_camera, "_state", return_value="off"):
             self.assertIn("unplugged", room_camera._why_no_picture())
+
+    def test_a_named_aim_turns_the_camera_waits_and_says_what_that_aim_shows(self):
+        with mock.patch.object(room_camera, "picture", return_value=jpeg((640, 360))), \
+                mock.patch.object(room_camera, "_state", return_value="day"), \
+                mock.patch.object(home_assistant, "_api") as api, \
+                mock.patch.object(room_camera.time, "sleep") as wait:
+            words = room_camera.look("Bed")[1]["text"]
+            self.assertEqual(api.call_args.args[2], {"entity_id": room_camera.AIM, "option": "Bed"})
+            self.assertEqual(wait.call_count, 1)
+            self.assertIn("aimed at 'bed'", words)
+            self.assertIn("picture ledges", words)
+            self.assertIn("desk top", words)                 # what no aim can see is always said
+            room_camera.look("bed")                          # again straight away: already there, nothing to wait for
+            self.assertEqual(wait.call_count, 1)
+            room_camera.look()                               # the whole room again: it has to turn back
+            self.assertEqual(api.call_args.args[2]["option"], "Room")
+            self.assertEqual(wait.call_count, 2)
+            room_camera.look()                               # and now it is resting there
+            self.assertEqual(api.call_count, 3)
+
+    def test_a_plain_look_never_moves_a_resting_camera_and_an_unknown_aim_is_refused(self):
+        with mock.patch.object(room_camera, "picture", return_value=jpeg((640, 360))), \
+                mock.patch.object(room_camera, "_state", return_value="day"), \
+                mock.patch.object(home_assistant, "_api") as api:
+            self.assertIn("aimed at 'room'", room_camera.look()[1]["text"])
+            self.assertIn("three aims", room_camera.look("ceiling"))
+            api.assert_not_called()
 
     def test_looking_at_the_room_is_a_tool_that_only_looks(self):
         self.assertIn("look_at_room", tools.TOOLS_BY_NAME)

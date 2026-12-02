@@ -256,17 +256,23 @@ def look_at_screen(active_window_only: bool = False):
 
 
 @beta_tool(eager_input_streaming=True)
-def look_at_room():
-    """Take a picture with the room camera, which sits on top of the shelf in the corner of the bedroom, so you
-    can see the room itself: "is my door shut?", "did I leave the light on?", "what's on my bed?", "is anyone in
-    my room?". For what is on the monitors use look_at_screen instead.
+def look_at_room(view: str = "room"):
+    """Take a picture with the room camera, which sits on top of the bookcase in the window corner of the bedroom,
+    so you can see the room itself: "is my door shut?", "did I leave the lamp on?", "what's on my bed?", "is anyone
+    in my room?". For what is on the monitors use look_at_screen instead.
+
+    Args:
+        view: Where to aim first. "room" (the default): the foot of the bed, the dresser and lamp, the closet, the
+            bedroom door. "bed": the whole bed and its head, both windows, the picture ledges, the dresser. "door":
+            the bedroom door, the closet and the desk wall. The desk top and keyboard are hidden from every aim.
+            Turning to "bed" or "door" takes a few seconds; the camera turns back to "room" by itself a minute later.
 
     Say only what the picture shows. If what they asked about is out of view or too dark to tell, say that. The
     camera can show that a person is there, not who it is. If the result is a sentence instead of a picture, there
     was no picture: pass on the reason.
     """
     import room_camera
-    return room_camera.look()
+    return room_camera.look(view)
 
 
 @beta_tool(eager_input_streaming=True)
