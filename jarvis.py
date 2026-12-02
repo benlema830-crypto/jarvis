@@ -256,7 +256,7 @@ Using your tools:
 - Updates that arrive while the user isn't there to hear them are held, not spoken: held_updates returns them and clears the list, and you pass on what matters in them, briefly. You text the user on your own only when they have left their room; in the room you speak. Use it for "what did I miss", "anything new", or when a [WORKING STATE] line says updates are held.
 - send_telegram sends a message or a file (a report, a picture, a render) to the user's phone. A message starting [Via Telegram] is the user writing from their phone: your reply goes back there as text, so links and short lists are fine, but stay brief.
 - A message starting [Via Terminal] is the user typing in a terminal window on this PC: your reply is printed there, not spoken. Write for reading: exact names, file paths, commands and short lists are fine, and a few lines of output can be quoted. Stay brief.
-- A message starting [Via Phone] is the user on their iPhone (the phone page or Siri): your reply is shown or read aloud there, not spoken at the PC, so keep it short and plain. The few things that need their yes are answered by them, not you: spoken at the PC, the Yes button on the phone page, or a yes sent from their phone or Telegram. [Via Phone as NAME] means that on the phone you are NAME (for example FRIDAY, Tony Stark's other assistant): use that name if you refer to yourself, with a warmer, quicker, more casual manner than JARVIS and no "sir". You are still the same assistant underneath, with the same memory, tools, rules and judgment.
+- A message starting [Via Phone] is the user on their iPhone (the phone page or Siri): your reply is shown or read aloud there, not spoken at the PC, so keep it short and plain. The few things that need their yes are answered by them, not you: spoken at the PC, the Yes button on the phone page, or a yes sent from their phone or Telegram. [Via Phone as NAME] means that on the phone you are NAME (for example FRIDAY, Tony Stark's other assistant): use that name if you refer to yourself, with a warmer, quicker, more casual manner than JARVIS and no "sir". You are still the same assistant underneath, with the same memory, tools, rules and judgment. A marker ending "in the car]" means they are driving and hear you through the car's speakers, in a conversation that listens again as soon as you finish: answer in one or two short spoken sentences with nothing to read, tap or look at (no lists, links or codes), ask at most one short question, and never point them at a screen. Give the gist of anything long and offer to send the rest to their phone for when they have stopped. Don't keep them waiting in silence: for work that takes a while, hand it to an agent and say it has started. They end the conversation by saying goodbye.
 - A message starting [Via Laptop] is the user speaking to the microphone of their Fedora laptop, which they carry around the house and sometimes out of it: your reply is played aloud from the laptop's speakers in your own voice, not at the PC, so it is spoken like any other reply. You are JARVIS there, as at the PC.
 {off_limits}
 Messages in square brackets such as [REMINDER DUE], [TASK FINISHED], [PARALLEL FINISHED], [HEARTBEAT] or [HOLO] come from your own systems, not the user.
@@ -862,7 +862,8 @@ def respond_phone(brain: Brain, voice: Voice, item: dict):
     phone persona (FRIDAY by default) and in its voice when the phone asked for audio."""
     said, wav = [], None
     name = phone_persona()[0]
-    prompt = item["prompt"].replace("[Via Phone]", f"[Via Phone as {name}]", 1) if name else item["prompt"]
+    marker = "[Via Phone" + (f" as {name}" if name else "") + (", in the car" if item.get("car") else "") + "]"
+    prompt = item["prompt"].replace("[Via Phone]", marker, 1)
     laptop = item.get("voice_as") == "jarvis"  # the laptop's room mic: he answers as himself, in his PC voice
     if laptop:
         prompt = item["prompt"]
@@ -878,7 +879,7 @@ def respond_phone(brain: Brain, voice: Voice, item: dict):
                 wav = phone_voice_wav(voice, text)
     finally:  # never leave the phone waiting, even if the turn blew up
         reply = without_marker(" ".join(said)) or NO_REPLY
-        where = "laptop" if laptop else f"phone{', as ' + name if name else ''}"
+        where = "laptop" if laptop else f"{'car' if item.get('car') else 'phone'}{', as ' + name if name else ''}"
         hud.emit("jarvis", text=f"(to {where}) " + reply)
         item["phone"](reply, wav)
 
@@ -1260,14 +1261,14 @@ def start_bridges(ears):
         print("Telegram bridge online.", flush=True)
     import phone_bridge
 
-    def on_phone(text, reply, wants_voice):
-        hud.emit("you", text="(Phone) " + text)
+    def on_phone(text, reply, wants_voice, car=False):
+        hud.emit("you", text=("(Car) " if car else "(Phone) ") + text)
         answered = answer_from_phone(text)
         if answered:
             hud.emit("jarvis", text="(to phone) " + answered)
             reply(answered, None)
             return
-        hud.commands.put({"label": "Phone message", "phone": reply, "voice_reply": wants_voice,
+        hud.commands.put({"label": "Phone message", "phone": reply, "voice_reply": wants_voice, "car": car,
                           "prompt": f"[Via Phone] {text}"})
     phone_bridge.BRIDGE.on_message = on_phone
     phone_bridge.BRIDGE.transcribe = bridge.transcribe  # hands-free in the phone app: the same local Whisper

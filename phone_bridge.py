@@ -15,6 +15,10 @@ Endpoints: GET / (chat page), GET /health, POST /ask {"text"} -> {"reply"},
 POST /voice {"text"} -> the reply as a WAV in Jarvis's own voice (text in the X-Jarvis-Reply header),
 GET /pending -> {"question"} (the open yes/no question, if any), POST /answer {"approve": true|false}.
 
+In the car (the owner asked for a conversation over CarPlay, 2026-12-01): POST /car is /voice for a Siri Shortcut
+that repeats dictate, ask, play. Jarvis is told the owner is driving, so answers are short and need no screen, and
+a bare "goodbye" is answered at once without a turn; the Shortcut ends its own loop on that word.
+
 The phone app: the same page installs to the iPhone home screen (manifest, icons and service worker below need no
 key; they hold nothing private). GET /inbox?after=N -> the shared feed: Siri Shortcut conversations (asked
 without the app's X-Jarvis-Client: app header) and answers that came after the phone stopped waiting;
@@ -59,6 +63,8 @@ MAX_AUDIO = 1_500_000  # about 45 seconds of 16 kHz speech: hands-free clips are
 FEED = ROOT / "data" / "phone-feed.json"
 NOISE = {"", "you", "thank you", "thanks", "thank you for watching", "thanks for watching", "bye", "okay", "ok",
          "so", "um", "uh", "hmm", "mm"}  # what Whisper makes of a cough or a door; never a follow-up request
+SIGN_OFFS = {"goodbye", "good bye", "bye", "bye bye", "that's all", "thats all", "that is all", "that will be all",
+             "we're done", "i'm done", "stop listening"}  # all that was said in the car: the conversation is over
 APP_FILES = {  # the installable app's files: public, like the page
     "/manifest.webmanifest": ("phone.webmanifest", "application/manifest+json"),
     "/sw.js": ("phone-sw.js", "text/javascript; charset=utf-8"),
@@ -118,6 +124,13 @@ def wake_command(text: str, name: str) -> str | None:
     return found.group(1).strip() if found else None
 
 
+def sign_off(text: str, name: str = "") -> bool:
+    """True when a goodbye is all that was said ("Okay, goodbye Friday."). "Tell mom goodbye for me" is a request."""
+    extra = {name.strip().lower(), "jarvis", "friday", "ok", "okay", "alright", "thanks", "thank", "you", "for", "now"}
+    words = "".join(c if c.isalpha() or c == "'" else " " for c in text.lower().replace("’", "'")).split()
+    return " ".join(word for word in words if word not in extra) in SIGN_OFFS
+
+
 def hint_echo(text: str) -> bool:
     """True when a transcript is only the recogniser's own hint words (JARVIS_STT_HOTWORDS) handed back, which is
     what Whisper makes of unclear sound. On 2026-11-15 the laptop's room mic "heard" the hints "Rocket Frontier,
@@ -149,6 +162,7 @@ def owner_login() -> str:
 class Bridge:
     def __init__(self):
         self.on_message = None   # (text, reply, voice) -> None; set by jarvis.py. reply(str, wav=None) answers.
+        #                          A request from the car also passes car=True.
         self.speak = None        # text -> WAV bytes in the phone voice; set by jarvis.py so /voice always returns audio
         self.running = False
         self.error = ""
@@ -228,15 +242,19 @@ class Bridge:
 
     def ask(self, text: str, voice=False, source="app") -> tuple[str, bytes | None]:
         """(reply text, WAV in Jarvis's voice when asked for and it could be made). A conversation the app didn't
-        start itself (source "shortcut") also goes in the feed, so the app shows it."""
-        answer, wav = self._ask(text, voice)
+        start itself (source "shortcut", or "car" for the Shortcut that loops in CarPlay) also goes in the feed,
+        so the app shows it."""
+        if source == "car" and sign_off(text, self.name() or ""):
+            answer, wav = "Okay. Talk to you later.", None  # said at once; the Shortcut stops its loop on "goodbye"
+        else:
+            answer, wav = self._ask(text, voice, car=source == "car")
         if source != "app":
             self.to_feed("you", text)
             if not answer.startswith("Still working on that"):
                 self.to_feed("jarvis", answer)
         return answer, wav
 
-    def _ask(self, text: str, voice=False) -> tuple[str, bytes | None]:
+    def _ask(self, text: str, voice=False, car=False) -> tuple[str, bytes | None]:
         if not self.on_message:
             return "JARVIS isn't fully started yet. Try again in a moment.", None
         if not self.busy.acquire(timeout=5):
@@ -251,7 +269,7 @@ class Bridge:
                         done.set()
                         return
                 self.late_reply(answer)  # the phone stopped waiting: send it to the app instead
-            self.on_message(text, reply, voice)
+            self.on_message(text, reply, voice, **({"car": True} if car else {}))
             done.wait(REPLY_SECONDS)
             with gate:
                 waiting[0] = False
@@ -452,7 +470,7 @@ def make_handler(bridge: Bridge):
         def do_POST(self):
             route = self.path.split("?")[0]
             self._body_read = False
-            if route not in ("/ask", "/voice", "/answer", "/listen", "/push/subscribe", "/push/unsubscribe"):
+            if route not in ("/ask", "/voice", "/car", "/answer", "/listen", "/push/subscribe", "/push/unsubscribe"):
                 return self.refuse(404, "Wrong address. It should end in slash ask, or slash voice.")
             if not bridge.allowed(self.headers):
                 return self.refuse(401, "Jarvis refused the phone key. Check the Authorization header.")
@@ -501,7 +519,7 @@ def make_handler(bridge: Bridge):
                     return self.refuse(400, "Jarvis couldn't read that answer.")
                 result = bridge.answer(choice)
                 return self.reply(200 if result["ok"] else 409, result)
-            spoken = route == "/voice"  # only after the key checked out, so strangers can't make it talk
+            spoken = route in ("/voice", "/car")  # only after the key checked out, so strangers can't make it talk
             if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                 return self.refuse(400, "Jarvis needs the request body set to JSON.", spoken)
             try:
@@ -515,11 +533,11 @@ def make_handler(bridge: Bridge):
                 return self.refuse(400, "Jarvis couldn't read that request. The JSON field should be called text.", spoken)
             if not text:
                 return self.refuse(400, "Jarvis got an empty message. Set the text field to Dictated Text.", spoken)
-            source = "app" if self.headers.get("X-Jarvis-Client") == "app" else "shortcut"
+            source = "car" if route == "/car" else "app" if self.headers.get("X-Jarvis-Client") == "app" else "shortcut"
             answer, wav = bridge.ask(text[:3000], voice=spoken, source=source)
             if spoken and not wav:  # "still working", "busy" and the like: still answer out loud
                 wav = self.audio(answer)
-            if route == "/voice" and wav:
+            if spoken and wav:
                 return self.reply(200, wav, "audio/wav", {"X-Jarvis-Reply": quote(answer[:2000])})
             self.reply(200, {"reply": answer})
 
