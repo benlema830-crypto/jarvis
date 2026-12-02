@@ -15,6 +15,19 @@ import tools
 import truth_guard
 
 
+_folder = tempfile.TemporaryDirectory()
+
+
+def setUpModule():
+    """The camera's own folder (alert pictures, a stream hold) is a scratch one for these tests."""
+    mock.patch.object(room_camera, "FOLDER", pathlib.Path(_folder.name)).start()
+
+
+def tearDownModule():
+    mock.patch.stopall()
+    _folder.cleanup()
+
+
 def jpeg(size=(2880, 1616)):
     buf = io.BytesIO()
     Image.new("RGB", size, "grey").save(buf, format="JPEG")
@@ -149,6 +162,80 @@ class LookTest(unittest.TestCase):
         self.assertIn("look_at_room", tools.TOOLS_BY_NAME)
         self.assertTrue(tools.READ_ONLY.search("look_at_room"))
         self.assertIn("look_at_room", truth_guard.READ_TOOLS)
+
+
+class StreamTest(unittest.TestCase):
+    """Held still for a live stream: OBS shows the camera's own feed, so Jarvis must not turn it."""
+
+    def setUp(self):
+        room_camera._aimed = ("room", 0.0)
+        self.states = {room_camera.PRIVACY: "off", room_camera.GUARD: "on", room_camera.NIGHT: "day"}
+        self.calls = []
+        for patch in (mock.patch.object(room_camera, "_state", side_effect=lambda entity: self.states.get(entity)),
+                      mock.patch.object(room_camera, "_switch", side_effect=self.switch),
+                      mock.patch.object(home_assistant, "_api", side_effect=self.api),
+                      mock.patch.object(room_camera, "picture", return_value=jpeg((640, 360))),
+                      mock.patch.object(room_camera.time, "sleep")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(lambda: (room_camera.FOLDER / room_camera.HOLD).unlink(missing_ok=True))
+
+    def switch(self, domain, service, data):
+        self.calls.append((domain, service, data.get("option", data["entity_id"])))
+        if domain == "switch" and not self.stuck(data["entity_id"]):
+            self.states[data["entity_id"]] = service.removeprefix("turn_")
+
+    def stuck(self, entity):
+        return False
+
+    def api(self, method, path, data=None):
+        self.calls.append(("api", path.rsplit("/", 1)[-1], (data or {}).get("option")))
+
+    def test_a_hold_keeps_the_camera_on_one_aim_until_it_is_let_go(self):
+        said = room_camera.control("stream on", "Desk")
+        self.assertTrue(said.startswith("Confirmed: the room camera is held on 'desk'"), said)
+        self.assertEqual(self.calls, [("switch", "turn_off", room_camera.GUARD), ("select", "select_option", "Desk")])
+        self.assertEqual(room_camera.held(), "desk")
+        self.assertIn("held on its 'desk' aim", room_camera.status())
+        self.calls.clear()
+        refused = room_camera.look("bed")                         # another aim: not turned, and told why
+        self.assertIn("held on its 'desk' aim for a live stream", refused)
+        with mock.patch.object(room_camera, "ask_codex") as asked:
+            self.assertIsNone(room_camera.bed_state())            # the bed check can't say; nothing is switched off
+            asked.assert_not_called()
+        self.assertIn("aimed at 'desk'", room_camera.look("desk")[1]["text"])   # the held aim still gives a picture
+        self.assertEqual(self.calls, [])                          # and nothing turned the camera
+        said = room_camera.control("stream_off")
+        self.assertTrue(said.startswith("Confirmed: the stream hold is off"), said)
+        self.assertEqual(self.calls, [("switch", "turn_on", room_camera.GUARD), ("select", "select_option", "Room")])
+        self.assertIsNone(room_camera.held())
+        self.assertIn("wasn't being held", room_camera.control("stream_off"))
+
+    def test_a_hold_lifts_privacy_mode_and_keeps_it_from_coming_back(self):
+        self.states[room_camera.PRIVACY] = "on"
+        watcher = mock.Mock(saved={"restore_privacy": True})
+        with mock.patch.object(room_camera, "_watcher", watcher),                 mock.patch.object(room_camera, "_saved", return_value={"restore_privacy": True}),                 mock.patch.object(room_camera, "_save") as save:
+            said = room_camera.stream(True)                       # no aim named: the desk
+        self.assertIn("held on 'desk'", said)
+        self.assertEqual(self.states[room_camera.PRIVACY], "off")
+        self.assertEqual(watcher.saved, {})
+        save.assert_called_once_with({})
+        self.assertIn("stream shows nothing", room_camera.privacy(True))   # asked for by name: done, and said
+
+    def test_a_hold_that_did_not_take_says_so(self):
+        self.assertIn("NOT DONE", room_camera.stream(True, "door"))
+        self.assertIsNone(room_camera.held())
+        self.stuck = lambda entity: entity == room_camera.GUARD   # the camera never confirms it will stay put
+        self.assertIn("NOT CONFIRMED", room_camera.stream(True, "bed"))
+
+    def test_a_forgotten_hold_ends_when_obs_has_been_closed_or_after_twelve_hours(self):
+        hold = {"view": "desk", "since": 1000.0}
+        self.assertEqual(room_camera.stream_over(hold, 1300.0, False, 0.0), (False, 0.0))     # OBS not opened yet
+        self.assertEqual(room_camera.stream_over(hold, 1400.0, True, 0.0), (False, 1400.0))   # open
+        self.assertEqual(room_camera.stream_over(hold, 1500.0, False, 1400.0), (False, 1400.0))   # just closed
+        self.assertEqual(room_camera.stream_over(hold, 1400.0 + room_camera.OBS_GONE_SECONDS + 1, False, 1400.0),
+                         (True, 1400.0))
+        self.assertTrue(room_camera.stream_over(hold, 1000.0 + room_camera.HOLD_MAX_SECONDS + 1, True, 0.0)[0])
 
 
 class House:

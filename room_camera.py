@@ -75,6 +75,11 @@ CLIP_SECONDS = 20
 SIREN_SECONDS = 30
 FOLDER = Path(__file__).resolve().parent / 'data' / 'room-camera'
 STATE = FOLDER / 'state.json'
+GUARD = 'switch.e1_pro_guard_return'   # on: the camera swings back to "Room" a minute after it is moved
+HOLD = 'stream.json'                   # in FOLDER while the camera is held on one aim for a live stream
+HOLD_MAX_SECONDS = 12 * 3600
+OBS = 'obs64.exe'
+OBS_GONE_SECONDS = 120
 
 BED_QUESTION = """The attached picture is from a camera above a bedroom, looking down at the bed. Look only at the bed.
 Answer with exactly one word and nothing else:
@@ -92,6 +97,7 @@ UNSURE - too dark or too unclear to tell.
 Run no commands and read no files."""
 
 _camera = threading.Lock()   # one user at a time: an aim and its picture belong together
+_watcher = None              # the running away-alert Watcher, once start() has made it
 _aimed = ('room', 0.0)       # the last aim asked for here, and when
 
 
@@ -153,9 +159,18 @@ def aim(view):
 
 
 def _shot(view):
-    """Aim, take the picture and turn it upright. HomeError or OSError when there is no usable picture."""
+    """Aim, take the picture and turn it upright. HomeError or OSError when there is no usable picture. While the
+    camera is held for a stream it is not turned: another aim is refused, in words for the owner."""
+    import home_assistant
     with _camera:
-        aim(view)
+        on = held()
+        if on and view != on:
+            raise home_assistant.HomeError(
+                f"The room camera is held on its '{on}' aim for a live stream, so I can't turn it to '{view}'. "
+                f"look_at_room with '{on}' shows what the stream shows; room_camera_control stream_off lets it "
+                "turn again.")
+        if not on:
+            aim(view)
         return upright(picture())
 
 
@@ -324,8 +339,97 @@ def privacy(on):
         return f"NOT CONFIRMED: the camera still doesn't report privacy mode {want}."
     if on:
         return ("Confirmed: the room camera is in privacy mode. It takes no pictures and sends no alerts until it "
-                "is switched back; it switches itself back while the owner's phone is away from home.")
+                "is switched back; it switches itself back while the owner's phone is away from home."
+                + (" The live stream shows nothing while it is on." if held() else ""))
     return "Confirmed: privacy mode is off. The room camera can see the room again."
+
+
+# ---------- Held still for a live stream ----------
+
+def _hold():
+    """The stream hold as saved: {'view', 'since'}; {} when the camera is free."""
+    try:
+        hold = json.loads((FOLDER / HOLD).read_text(encoding='utf-8'))
+        return hold if isinstance(hold, dict) and hold.get('view') in VIEWS else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def held():
+    """The aim the camera is held on for a stream, or None."""
+    return _hold().get('view')
+
+
+def _forget_restore():
+    """Privacy mode was switched off by name: it stays off when the owner next comes home."""
+    saved = _saved()
+    if saved.pop('restore_privacy', None):
+        _save(saved)
+    if _watcher:
+        _watcher.saved.pop('restore_privacy', None)
+
+
+def stream(on, view=''):
+    """Hold the camera still on one aim for a live stream, or let it go. OBS reads the camera's own video feed
+    (scripts/obs_room_camera.py); what this does is keep Jarvis from turning the camera under it: the guard
+    return that swings it back to "Room" is switched off, privacy mode is lifted, and every look that needs
+    another aim (the bed check, the lights' second look, the inventory) says it can't until the hold ends."""
+    global _aimed
+    import home_assistant
+    if not on:
+        if not _hold():
+            return "The room camera wasn't being held for a stream."
+        try:
+            _switch('switch', 'turn_on', {'entity_id': GUARD})
+            _switch('select', 'select_option', {'entity_id': AIM, 'option': VIEWS['room'][0]})
+        except home_assistant.HomeError as e:
+            return f"NOT DONE: {e} The camera is still held for the stream."
+        _aimed = ('room', time.time())
+        (FOLDER / HOLD).unlink(missing_ok=True)
+        return "Confirmed: the stream hold is off. The camera is back on the room and I can turn it again."
+    view = (view or 'desk').strip().lower()
+    if view not in VIEWS:
+        return f"NOT DONE: a stream is held on one of the camera's aims: {', '.join(VIEWS)}. '{view}' isn't one."
+    with _camera:
+        if _state(PRIVACY) == 'on':
+            lifted = privacy(False)
+            if not lifted.startswith('Confirmed'):
+                return lifted
+            time.sleep(3)       # its switches come back a moment after the picture does
+        _forget_restore()
+        try:
+            _switch('switch', 'turn_off', {'entity_id': GUARD})
+            _switch('select', 'select_option', {'entity_id': AIM, 'option': VIEWS[view][0]})
+        except home_assistant.HomeError as e:
+            return f"NOT DONE: {e}"
+        _aimed = (view, time.time())
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        (FOLDER / HOLD).write_text(json.dumps({'view': view, 'since': time.time()}), encoding='utf-8')
+    for _ in range(10):
+        if _state(GUARD) == 'off':
+            break
+        time.sleep(0.5)
+    else:
+        return (f"NOT CONFIRMED: the camera was told to stay on '{view}', but it still reports that it will "
+                "swing back to the room after a minute.")
+    return (f"Confirmed: the room camera is held on '{view}' for your stream. I won't turn it or put it in "
+            "privacy mode by myself, so the bed check, the lights' second look and the room inventory are off "
+            "until the hold ends: say \"streaming off\", or close OBS and it ends two minutes later.")
+
+
+def stream_over(hold, now, obs_running, obs_seen):
+    """(is a hold over by itself?, when OBS was last seen open). Over when OBS was open during the hold and has
+    been closed for two minutes, or after twelve hours: a forgotten hold would leave the camera's checks off."""
+    if now - hold.get('since', now) > HOLD_MAX_SECONDS:
+        return True, obs_seen
+    if obs_running:
+        return False, now
+    return bool(obs_seen) and now - obs_seen > OBS_GONE_SECONDS, obs_seen
+
+
+def _obs_running():
+    import psutil
+    return any((p.info.get('name') or '').lower() == OBS for p in psutil.process_iter(['name']))
 
 
 def siren(on, seconds=SIREN_SECONDS):
@@ -357,8 +461,10 @@ def status():
         return "The room camera is in privacy mode: no pictures and no alerts until it is switched back."
     seen = {"on": "It sees a person right now.", "off": "It sees nobody right now."}.get(person, "")
     vision = " It is in night vision." if _state(NIGHT) == 'night' else ""
-    return (f"The room camera is on, at {WHERE}. {seen}{vision} It sends a picture and a clip to Telegram when it "
-            "sees a person while the owner's phone is away from home.").replace("  ", " ")
+    on = held()
+    hold = (f" It is held on its '{on}' aim for a live stream: I can't turn it until the hold ends." if on else "")
+    return (f"The room camera is on, at {WHERE}. {seen}{vision}{hold} It sends a picture and a clip to Telegram "
+            "when it sees a person while the owner's phone is away from home.").replace("  ", " ")
 
 
 # ---------- A short clip ----------
@@ -525,10 +631,10 @@ def control(action, value=''):
         return ' '.join([status(), room_timelapse.status(), lights_out.status(), room_inventory.status()])
     if action in ('privacy_on', 'privacy_off'):
         if action == 'privacy_off':   # asked for by name: it stays off when the owner next comes home
-            saved = _saved()
-            if saved.pop('restore_privacy', None):
-                _save(saved)
+            _forget_restore()
         return privacy(action == 'privacy_on')
+    if action in ('stream_on', 'stream_off'):
+        return stream(action == 'stream_on', value)
     if action in ('siren_on', 'siren_off'):
         return siren(action == 'siren_on')
     if action in ('timelapse_start', 'timelapse_stop'):
@@ -540,8 +646,8 @@ def control(action, value=''):
     if action in ('inventory_on', 'inventory_off'):
         import room_inventory
         return room_inventory.switch(action == 'inventory_on')
-    return ("Unknown action. Choose status, privacy_on, privacy_off, siren_on, siren_off, timelapse_start, "
-            "timelapse_stop, sleep_lights_on, sleep_lights_off, inventory_on or inventory_off.")
+    return ("Unknown action. Choose status, privacy_on, privacy_off, stream_on, stream_off, siren_on, siren_off, "
+            "timelapse_start, timelapse_stop, sleep_lights_on, sleep_lights_off, inventory_on or inventory_off.")
 
 
 def start():
@@ -551,11 +657,20 @@ def start():
         home_assistant._config()
     except home_assistant.HomeError:
         return False
-    watcher = Watcher(lambda entity: home_assistant._api('GET', f'/api/states/{entity}'), picture, _send,
-                      record=clip, set_privacy=privacy, saved=_saved(), save=_save)
+    global _watcher
+    watcher = _watcher = Watcher(lambda entity: home_assistant._api('GET', f'/api/states/{entity}'), picture, _send,
+                                 record=clip, set_privacy=privacy, saved=_saved(), save=_save)
 
     def loop():
+        obs_seen = 0.0
         while True:
+            try:
+                hold = _hold()
+                over, obs_seen = stream_over(hold, time.time(), _obs_running(), obs_seen) if hold else (False, 0.0)
+                if over:
+                    print(f"(room camera: the stream hold ended by itself; {stream(False)})", flush=True)
+            except Exception:
+                pass
             try:
                 result = watcher.poll()
                 if result == 'alerted':

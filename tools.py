@@ -323,6 +323,10 @@ def room_camera_control(action: str, value: str = "") -> str:
             privacy_on / privacy_off: "stop watching", "camera off", "privacy mode" / "you can look again". In
                 privacy mode it takes no pictures and sends no alerts. It lifts by itself when the owner's phone
                 leaves home and returns when they come back.
+            stream_on / stream_off: "streaming on", "I'm going live", "hold the camera for my stream" /
+                "streaming off", "I'm done streaming". OBS shows the camera's own live feed, so while the hold
+                is on the camera stays on one aim: you can't turn it, privacy mode is lifted, and the bed check
+                and the room inventory wait. It ends by itself two minutes after OBS is closed.
             siren_on / siren_off: sound the camera's siren for thirty seconds, or stop it. Use siren_on when the
                 owner answers an away alert ("Someone is in your room, sir") with "siren", or asks for the siren
                 or alarm on the camera. It is loud: never for anything else.
@@ -333,7 +337,8 @@ def room_camera_control(action: str, value: str = "") -> str:
                 sees them asleep in bed late at night with the lights still on.
             inventory_on / inventory_off: whether the camera looks round the room by itself each time it goes
                 empty, to keep the list of what is where (room_inventory) up to date.
-        value: For timelapse_start, the aim to film: room (the default), bed, closet or desk. Otherwise empty.
+        value: For timelapse_start, the aim to film: room (the default), bed, closet or desk. For stream_on, the
+            aim to hold: desk (the default), room, bed or closet. Otherwise empty.
 
     Say only what the result reports: "Confirmed" means it happened, "Sent" means the command went but the camera
     doesn't report back, and NOT CONFIRMED / NOT DONE / NOT STARTED must be passed on.

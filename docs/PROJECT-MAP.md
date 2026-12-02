@@ -656,6 +656,23 @@ What was added the same evening (the owner: "do everything"), each tried on the 
   each look, so early change lists are noisy). Two independent first looks differed in a few things (a game
   console in one, not the other). NOT yet seen: a look started by the room going empty, and Jarvis answering
   from the list by voice.
+- Live in OBS (the owner asked whether it can stream, then for "the streaming mode"). Two halves:
+  - OBS reads the camera's own RTSP feed: `rtsp://...@192.168.0.18:554/h264Preview_01_main`, measured 2880 by
+    1616, H.264, about 20 frames a second, AAC sound (RTMP port 1935 is closed). The address with its login is
+    `ROOM_CAMERA_RTSP` in .env. The login is a view-only account on the camera, "obs" (level guest, made over the
+    camera's HTTP API with reolink-aio), because OBS keeps the address in its scene file and prints it in its
+    logs. scripts/obs_room_camera.py (preview, `--apply`, backup in data/reports/) adds a muted Media Source
+    "Room camera feed" and a scene "Room camera" with the feed turned 90 degrees and fitted to the canvas height.
+    Trap: OBS keeps sources and scenes in one list of names. With both called "Room camera" it loaded no scene
+    at all (black preview, nothing selected). Checked by opening OBS: the picture shows upright.
+  - `room_camera.stream(on, view)` (`room_camera_control` stream_on / stream_off, value = the aim, desk by
+    default) holds the camera still: it switches `switch.e1_pro_guard_return` off (or the camera swings back to
+    "Room" after a minute), lifts privacy mode, and saves data/room-camera/stream.json. While that file is there
+    `_shot` never turns the camera: the held aim gives a picture, any other aim raises a HomeError with the
+    reason, so the bed check and `anyone()` answer "can't say" and the inventory says NOT DONE. The hold ends
+    when asked, two minutes after OBS (obs64.exe) has been open and then closed, or after 12 hours. Tried for
+    real: held on Desk, still at pan 4765 / tilt 744 after 80 s; OBS closed, and the hold ended by itself.
+    Not measured: the feed's delay in OBS. Not tried: an actual broadcast, or asking Jarvis by voice.
 - A clip after the alert: `room_camera.clip` asks Home Assistant's websocket for the live stream of
   `camera.e1_pro_fluent` (an HLS address that needs no token) and has ffmpeg record 20 s of it, turned upright.
   Measured: a 12 s clip is 512 by 896 at 10 frames a second, about 200 KB, and takes 10 s longer than its length.
