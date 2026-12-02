@@ -1,6 +1,9 @@
 """The room camera (2026-12-01): Jarvis can look at the room, and a person seen while the owner is out is sent
 to their phone with a picture."""
+import base64
 import io
+import pathlib
+import tempfile
 import unittest
 from unittest import mock
 
@@ -27,6 +30,8 @@ class LookTest(unittest.TestCase):
                 mock.patch.object(room_camera, "_state", return_value="day"):
             image, words = room_camera.look()
         self.assertEqual(image["source"]["media_type"], "image/jpeg")
+        shown = Image.open(io.BytesIO(base64.b64decode(image["source"]["data"])))
+        self.assertEqual(shown.size, (898, 1600))   # turned upright (the camera lies on its side) and shrunk
         self.assertIn("bookcase in the window corner", words["text"])
         self.assertNotIn("night vision", words["text"])
 
@@ -49,13 +54,13 @@ class LookTest(unittest.TestCase):
                 mock.patch.object(room_camera, "_state", return_value="day"), \
                 mock.patch.object(home_assistant, "_api") as api, \
                 mock.patch.object(room_camera.time, "sleep") as wait:
-            words = room_camera.look("Bed")[1]["text"]
-            self.assertEqual(api.call_args.args[2], {"entity_id": room_camera.AIM, "option": "Bed"})
+            words = room_camera.look("Desk")[1]["text"]
+            self.assertEqual(api.call_args.args[2], {"entity_id": room_camera.AIM, "option": "Desk"})
             self.assertEqual(wait.call_count, 1)
-            self.assertIn("aimed at 'bed'", words)
-            self.assertIn("picture ledges", words)
-            self.assertIn("desk top", words)                 # what no aim can see is always said
-            room_camera.look("bed")                          # again straight away: already there, nothing to wait for
+            self.assertIn("aimed at 'desk'", words)
+            self.assertIn("from straight above", words)
+            self.assertIn("bedroom door", words)             # what no aim can see is always said
+            room_camera.look("desk")                         # again straight away: already there, nothing to wait for
             self.assertEqual(wait.call_count, 1)
             room_camera.look()                               # the whole room again: it has to turn back
             self.assertEqual(api.call_args.args[2]["option"], "Room")
@@ -68,8 +73,17 @@ class LookTest(unittest.TestCase):
                 mock.patch.object(room_camera, "_state", return_value="day"), \
                 mock.patch.object(home_assistant, "_api") as api:
             self.assertIn("aimed at 'room'", room_camera.look()[1]["text"])
-            self.assertIn("three aims", room_camera.look("ceiling"))
+            refused = room_camera.look("door")               # it could see the door until it was laid on its side
+            self.assertIn("two aims", refused)
+            self.assertIn("bedroom door", refused)
             api.assert_not_called()
+
+    def test_an_alert_picture_is_kept_upright(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(room_camera, "FOLDER", pathlib.Path(folder)):
+            path = room_camera._keep(jpeg((640, 360)), 1796173050)
+            with Image.open(path) as kept:
+                self.assertEqual(kept.size, (360, 640))
 
     def test_looking_at_the_room_is_a_tool_that_only_looks(self):
         self.assertIn("look_at_room", tools.TOOLS_BY_NAME)

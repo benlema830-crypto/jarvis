@@ -576,26 +576,35 @@ or one named by part of its title or program, as lines like `button "Reload" at 
 
 ## The room camera (2026-12-01)
 
-A Reolink E1 Pro (indoor, pan and tilt) sits on top of the bookcase in the window corner of the bedroom, above the
-desk, at 192.168.0.18. Home Assistant holds its login (the Reolink integration, entry "E1 Pro"); Jarvis only talks
-to Home Assistant.
+A Reolink E1 Pro (indoor, pan and tilt) at 192.168.0.18. Home Assistant holds its login (the Reolink integration,
+entry "E1 Pro"); Jarvis only talks to Home Assistant.
 
-The room from the camera, mapped by panning it through its whole range (pan 0 to about 7360, tilt 0 lowest to 750):
+It lies on its side at the front edge of the bookcase in the window corner of the bedroom, above the desk (the
+owner laid it down later the same day). Standing upright on the bookcase it could not tilt below level, so it saw
+the closet and the bedroom door but never the desk. On its side its pan swings up and down, its tilt points the
+lens out over the edge, and its picture comes out a quarter turn round: `room_camera.upright` turns it back.
 
-| Pan | What it sees |
+The room from the camera as it lies now (pan 0 to about 7360, tilt 0 to 750; tilt 750 is the one to use, lower
+tilts look along the bookcase top):
+
+| Pan at tilt 750 | What it sees, top to bottom of the upright picture |
 | --- | --- |
-| 0 to about 1900 | the wall behind it and the things on the bookcase top; the bookcase top hides the room |
-| 2648, preset "Bed" | window wall: the big window. Dresser wall: the bed's head under the two picture ledges, the lamp, the dresser, the small window. The closet's left door at the right edge |
-| 3726, preset "Room" (the resting aim) | the foot of the bed, the dresser and lamp, the small window, the closet, the board of photos, the bedroom door, the tall bookcase by the door, the top of the desk chair |
-| 4280, preset "Door" | the closet's right half, the board of photos, the bedroom door in its alcove, the tall bookcase beside it, the back of the monitors along the desk wall |
-| about 6000 and up | the desk wall beside it and the bookcase top |
+| up to about 2900 | the ceiling and the ceiling light |
+| 3150 | ceiling above; the picture ledges, lamp, small window, dresser and the head of the bed below |
+| 4015, preset "Room" (the resting aim) | the ceiling light, the picture ledges, lamp, small window and dresser, the whole bed, the floor, the top of the desk chair and the near end of the desk |
+| 4765, preset "Desk" | the foot of the bed, the floor, the desk chair, the desk top from straight above, the top edge of the monitors and the cables behind |
+| 5200 and up | the desk against the wall, then only the wall |
 
-Tilt stays at 0 (lowest); at its power-on tilt of 750 it sees mostly ceiling. The desk top, the keyboard and the
-floor under the camera are hidden from every aim by the bookcase it stands on. The "Room" aim is the camera's
-guard position with guard return on (60 s), so it turns back there by itself after any move.
+Out of view from every aim: the closet, the bedroom door, the big window, the tall bookcase by the door. The
+"Room" aim is the camera's guard position with guard return on (60 s), so it turns back there by itself.
 
-- Aims: `look_at_room(view)` takes room, bed or door (`room_camera.VIEWS`), chooses the preset through
-  `select.e1_pro_ptz_preset` and waits 4 s for the turn. Measured through the tool: 7.7 s and 8.7 s with a turn.
+- Aims: `look_at_room(view)` takes room or desk (`room_camera.VIEWS`), chooses the preset through
+  `select.e1_pro_ptz_preset` and waits 4 s for the turn. Measured through the tool: 6.3 s with a turn, 5.5 s without.
+- If the camera is moved again the presets are wrong. Sweep it with the camera's own login (the `reolink-aio`
+  library: `PtzCtrl` Left/Right/Up/Down then Stop, `GetPtzCurPos` for the true position, `SetPtzPreset`,
+  `SetPtzGuard`). Home Assistant's pan and tilt sensors lag by many seconds, so they are no use for aiming.
+- Unknown: whether the camera's person detection still works on a sideways picture. With the owner lying in bed
+  in view it read "no person" (2026-12-01), which may be the pose and not the camera. The away alert rests on it.
 
 - `look_at_room` (`room_camera.look`): the full-size still `camera.e1_pro_snapshots_clear` (switched on by hand in
   Home Assistant; it is off by default), shrunk to 1600 pixels and handed to the brain like a screenshot. It says
@@ -606,6 +615,6 @@ guard position with guard return on (60 s), so it turns back there by itself aft
   pictures are kept in data/room-camera/ (the last 20).
 - Privacy mode (`switch.e1_pro_privacy_mode`) takes the picture and the sensors offline: `look_at_room` says so and
   no alert is sent. Nothing turns it on or off automatically.
-- Not built: free pan and tilt by voice (only the three aims), using the person sensor for "is the owner in the room", recordings (the camera
+- Not built: free pan and tilt by voice (only the two aims), using the person sensor for "is the owner in the room", recordings (the camera
   has no card). A test picture went to Telegram through the same sending path on 2026-12-01; the
   sensor-to-alert chain is tested with a fake house only, and no real person-triggered alert has happened yet.

@@ -257,15 +257,17 @@ def look_at_screen(active_window_only: bool = False):
 
 @beta_tool(eager_input_streaming=True)
 def look_at_room(view: str = "room"):
-    """Take a picture with the room camera, which sits on top of the bookcase in the window corner of the bedroom,
-    so you can see the room itself: "is my door shut?", "did I leave the lamp on?", "what's on my bed?", "is anyone
-    in my room?". For what is on the monitors use look_at_screen instead.
+    """Take a picture with the room camera, which lies at the front edge of the bookcase in the window corner of
+    the bedroom, above the desk, so you can see the room itself: "did I leave the lamp on?", "what's on my bed?",
+    "what's on my desk?", "am I at my desk?", "is anyone in my room?". For what is on the monitors use
+    look_at_screen instead.
 
     Args:
-        view: Where to aim first. "room" (the default): the foot of the bed, the dresser and lamp, the closet, the
-            bedroom door. "bed": the whole bed and its head, both windows, the picture ledges, the dresser. "door":
-            the bedroom door, the closet and the desk wall. The desk top and keyboard are hidden from every aim.
-            Turning to "bed" or "door" takes a few seconds; the camera turns back to "room" by itself a minute later.
+        view: Where to aim first. "room" (the default): the whole bed, the dresser and lamp, the small window, the
+            floor, the top of the desk chair. "desk": the desk top from straight above, the desk chair and whoever
+            sits in it, the foot of the bed. The closet, the bedroom door and the big window are out of view from
+            both aims: say so instead of looking. Turning to "desk" takes a few seconds; the camera turns back to
+            "room" by itself a minute later.
 
     Say only what the picture shows. If what they asked about is out of view or too dark to tell, say that. The
     camera can show that a person is there, not who it is. If the result is a sentence instead of a picture, there
