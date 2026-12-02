@@ -675,6 +675,10 @@ What was added the same evening (the owner: "do everything"), each tried on the 
   - The welcome-back greeting still times absences with the FP1E, but skips when the combined sensor had someone
     in the room all along (getting out of bed is not coming back). The alarm's "left the room" uses the combined
     sensor.
+  - Where they are (the owner, 2026-12-01): the FP300 sits at the speaker spot and is the only one that sees the
+    bed; the FP1E is by the door/closet, cannot see the bed and should see the desk. So the FP1E reading "empty"
+    while he is in bed is a blind spot, not a fault. Measured with him at the desk 9:40 to 9:55 PM: the FP1E
+    dropped him seven times, the FP300 held, so the FP1E's view of the desk is weak.
   - Known cost: after he really leaves, things go off later than before, as late as about 19 minutes for the
     lights (15 FP300 + 1 + 3). Not built: letting the camera overrule the FP300 to speed that up, because a
     wrong "nobody" would switch the lights off on him in bed, which is the complaint this fixes. A door
