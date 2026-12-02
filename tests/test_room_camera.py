@@ -74,7 +74,7 @@ class LookTest(unittest.TestCase):
                 mock.patch.object(home_assistant, "_api") as api:
             self.assertIn("aimed at 'room'", room_camera.look()[1]["text"])
             refused = room_camera.look("door")               # it could see the door until it was laid on its side
-            self.assertIn("two aims", refused)
+            self.assertIn("room, bed, closet, desk", refused)
             self.assertIn("bedroom door", refused)
             api.assert_not_called()
 

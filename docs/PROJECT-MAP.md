@@ -584,27 +584,30 @@ owner laid it down later the same day). Standing upright on the bookcase it coul
 the closet and the bedroom door but never the desk. On its side its pan swings up and down, its tilt points the
 lens out over the edge, and its picture comes out a quarter turn round: `room_camera.upright` turns it back.
 
-The room from the camera as it lies now (pan 0 to about 7360, tilt 0 to 750; tilt 750 is the one to use, lower
-tilts look along the bookcase top):
+The room from the camera as it lies now. Pan runs 0 to about 7360 and swings the view from the ceiling (below about
+2900) down through the room to straight down on the desk (about 4800), then onto the wall. Tilt runs 0 to 1240
+(not 750, where it rests after power-on) and swings the view sideways: low tilts look along the bookcase top,
+750 is the bed, 1240 is the closet.
 
-| Pan at tilt 750 | What it sees, top to bottom of the upright picture |
+| Preset (pan, tilt) | What it sees, top to bottom of the upright picture |
 | --- | --- |
-| up to about 2900 | the ceiling and the ceiling light |
-| 3150 | ceiling above; the picture ledges, lamp, small window, dresser and the head of the bed below |
-| 4015, preset "Room" (the resting aim) | the ceiling light, the picture ledges, lamp, small window and dresser, the whole bed, the floor, the top of the desk chair and the near end of the desk |
-| 4765, preset "Desk" | the foot of the bed, the floor, the desk chair, the desk top from straight above, the top edge of the monitors and the cables behind |
-| 5200 and up | the desk against the wall, then only the wall |
+| "Room" (3817, 1074), the resting aim | the ceiling light, lamp, small window and dresser, the foot half of the bed, the closet's left door and clothes, the floor in the middle of the room, the desk chair |
+| "Bed" (4003, 753) | the ceiling light, the picture ledges, lamp, small window and dresser, the whole bed, the floor, the top of the desk chair and the near end of the desk |
+| "Closet" (3611, 1240) | the ceiling light, the small window and dresser, the whole closet, the floor in front of it, the desk chair |
+| "Desk" (4765, 744) | the foot of the bed, the floor, the desk chair, the desk top from straight above, the top edge of the monitors and the cables behind |
 
-Out of view from every aim: the closet, the bedroom door, the big window, the tall bookcase by the door. The
-"Room" aim is the camera's guard position with guard return on (60 s), so it turns back there by itself.
+Out of view from every aim: the bedroom door, the big window, the tall bookcase by the door. The "Room" aim is the
+camera's guard position with guard return on (60 s), so it turns back there by itself. The owner expects all of
+this to change when a new desk arrives.
 
-- Aims: `look_at_room(view)` takes room or desk (`room_camera.VIEWS`), chooses the preset through
+- Aims: `look_at_room(view)` takes room, bed, closet or desk (`room_camera.VIEWS`), chooses the preset through
   `select.e1_pro_ptz_preset` and waits 4 s for the turn. Measured through the tool: 6.3 s with a turn, 5.5 s without.
 - If the camera is moved again the presets are wrong. Sweep it with the camera's own login (the `reolink-aio`
   library: `PtzCtrl` Left/Right/Up/Down then Stop, `GetPtzCurPos` for the true position, `SetPtzPreset`,
   `SetPtzGuard`). Home Assistant's pan and tilt sensors lag by many seconds, so they are no use for aiming.
-- Unknown: whether the camera's person detection still works on a sideways picture. With the owner lying in bed
-  in view it read "no person" (2026-12-01), which may be the pose and not the camera. The away alert rests on it.
+- The camera's person detection works on the sideways picture for someone standing: it fired three times while
+  the owner stood in view (2026-12-01, 7:47 to 7:53 pm). It read "no person" while he lay in bed. The away alert
+  rests on it.
 
 - `look_at_room` (`room_camera.look`): the full-size still `camera.e1_pro_snapshots_clear` (switched on by hand in
   Home Assistant; it is off by default), shrunk to 1600 pixels and handed to the brain like a screenshot. It says
@@ -615,6 +618,6 @@ Out of view from every aim: the closet, the bedroom door, the big window, the ta
   pictures are kept in data/room-camera/ (the last 20).
 - Privacy mode (`switch.e1_pro_privacy_mode`) takes the picture and the sensors offline: `look_at_room` says so and
   no alert is sent. Nothing turns it on or off automatically.
-- Not built: free pan and tilt by voice (only the two aims), using the person sensor for "is the owner in the room", recordings (the camera
+- Not built: free pan and tilt by voice (only the four aims), using the person sensor for "is the owner in the room", recordings (the camera
   has no card). A test picture went to Telegram through the same sending path on 2026-12-01; the
   sensor-to-alert chain is tested with a fake house only, and no real person-triggered alert has happened yet.

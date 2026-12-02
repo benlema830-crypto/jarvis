@@ -263,11 +263,12 @@ def look_at_room(view: str = "room"):
     look_at_screen instead.
 
     Args:
-        view: Where to aim first. "room" (the default): the whole bed, the dresser and lamp, the small window, the
-            floor, the top of the desk chair. "desk": the desk top from straight above, the desk chair and whoever
-            sits in it, the foot of the bed. The closet, the bedroom door and the big window are out of view from
-            both aims: say so instead of looking. Turning to "desk" takes a few seconds; the camera turns back to
-            "room" by itself a minute later.
+        view: Where to aim first. "room" (the default): the middle of the room, with the foot of the bed, the
+            dresser and lamp, the small window, half the closet and the desk chair. "bed": the whole bed and its
+            head, the picture ledges, the dresser. "closet": the whole closet and the floor in front of it.
+            "desk": the desk top from straight above, the desk chair and whoever sits in it. The bedroom door and
+            the big window are out of view from every aim: say so instead of looking. Turning to another aim
+            takes a few seconds; the camera turns back to "room" by itself a minute later.
 
     Say only what the picture shows. If what they asked about is out of view or too dark to tell, say that. The
     camera can show that a person is there, not who it is. If the result is a sentence instead of a picture, there

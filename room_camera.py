@@ -7,12 +7,12 @@ which upright() undoes.
 
 Two things come from it:
   - look(): one still for the brain ("is my lamp on?"), handed over the way look_at_screen hands over a screenshot.
-    It can aim first: two aims are saved on the camera (VIEWS), mapped by sweeping it on 2026-12-01.
+    It can aim first: four aims are saved on the camera (VIEWS), mapped by sweeping it on 2026-12-01.
   - Watcher: when the camera reports a person while the owner's phone is away from home, a still goes to their
     Telegram. Only the phone decides "away": at home, the person in the room is nearly always the owner.
 
 The camera goes back to the "Room" aim by itself a minute after it is moved (its guard position), so the alert and
-a plain look always see the bed and the floor. In its privacy mode there is no picture and its sensors go offline;
+a plain look always see the middle of the room. In its privacy mode there is no picture and its sensors go offline;
 look() says so, and no alert is sent.
 """
 import base64
@@ -34,15 +34,20 @@ WHERE = "the front edge of the bookcase in the window corner of the bedroom, abo
 UPRIGHT = 270   # degrees PIL turns the picture (counter-clockwise), i.e. a quarter turn clockwise
 # What each saved aim shows, top to bottom of the upright picture. The first name is the preset saved on the camera.
 VIEWS = {
-    'room': ("Room", "the ceiling light, the two picture ledges, the lamp, the small window and the dresser on the "
-                     "right, the whole bed on the left, the floor between the bed and the desk, and at the bottom "
-                     "the top of the desk chair and the near end of the desk"),
+    'room': ("Room", "the ceiling light, the lamp, the small window and the dresser, the foot half of the bed on "
+                     "the left, the closet's left door and the clothes inside on the right, the floor in the "
+                     "middle of the room, and at the bottom the desk chair and the edge of the desk"),
+    'bed': ("Bed", "the ceiling light, the two picture ledges, the lamp, the small window and the dresser on the "
+                   "right, the whole bed with its head on the left, the floor beside it, and at the bottom the top "
+                   "of the desk chair and the near end of the desk"),
+    'closet': ("Closet", "the ceiling light, the small window and the dresser on the left, the whole closet with "
+                         "its doors, clothes rail and shoe rack, the floor in front of it, and the desk chair at "
+                         "the bottom"),
     'desk': ("Desk", "the foot of the bed, the floor, the desk chair, then the desk top seen from straight above "
                      "(mouse pad, keyboard, mouse, whatever lies on it) and at the bottom the top edge of the "
                      "monitors and the cables behind them; the screens themselves face away"),
 }
-HIDDEN = ("The closet, the bedroom door, the big window and the tall bookcase by the door are out of view from "
-          "every aim.")
+HIDDEN = "The bedroom door, the big window and the tall bookcase by the door are out of view from every aim."
 MOVE_SECONDS = 4      # the turn itself, then the exposure settling
 RETURN_SECONDS = 90   # by now the camera has gone back to the Room aim on its own (its guard return is 60 s)
 POLL_SECONDS = 5
@@ -116,7 +121,7 @@ def look(view='room'):
     import home_assistant
     view = (view or 'room').strip().lower()
     if view not in VIEWS:
-        return f"The room camera has two aims: {' and '.join(VIEWS)}. '{view}' isn't one of them. {HIDDEN}"
+        return f"The room camera's aims are {', '.join(VIEWS)}. '{view}' isn't one of them. {HIDDEN}"
     try:
         aim(view)
         img = upright(picture())
