@@ -22,11 +22,15 @@ from tests.test_away_jobs import Base as AwayBase
 NOW = datetime.datetime(2026, 11, 11, 15, 0).timestamp()   # mid-afternoon: not quiet hours
 
 
-def house(phone="home", sensor="on", sensor_minutes=0):
-    """A fake Home Assistant: where the phone is, and what the bedroom sensor says and for how long."""
+def house(phone="home", sensor="on", sensor_minutes=0, second=None, camera=None):
+    """A fake Home Assistant: where the phone is, and what the bedroom sensor says and for how long. `second` is
+    the second presence sensor and `camera` the room camera's person detection, when the house has them."""
     changed = datetime.datetime.fromtimestamp(NOW - sensor_minutes * 60, datetime.timezone.utc).isoformat()
     states = {presence_greeting.PERSON: {"state": phone, "last_changed": changed},
               presence_greeting.SENSOR: {"state": sensor, "last_changed": changed}}
+    for entity, state in ((whereabouts.SECOND_SENSOR, second), (whereabouts.CAMERA_PERSON, camera)):
+        if state:
+            states[entity] = {"state": state, "last_changed": changed}
     return mock.patch.object(whereabouts, "_read", lambda entity: states.get(entity))
 
 
@@ -62,6 +66,20 @@ class WhereaboutsTest(unittest.TestCase):
         with house(sensor="off", sensor_minutes=2):
             self.assertFalse(whereabouts.can_hear(NOW))
         with house(phone="not_home", sensor="on"):
+            self.assertFalse(whereabouts.can_hear(NOW))
+
+    def test_the_second_sensor_and_the_camera_are_second_opinions(self):
+        # the main sensor is clear or offline, but another one sees someone: in the room, and can hear
+        self.assertFalse(self.out(idle=2400, sensor="off", sensor_minutes=45, second="on"))
+        self.assertFalse(self.out(idle=2400, sensor="unavailable", camera="on"))
+        with house(sensor="off", sensor_minutes=45, camera="on"):
+            self.assertTrue(whereabouts.can_hear(NOW))
+            self.assertIn("room camera sees someone", whereabouts.describe(NOW))
+        # the main sensor offline: the second one's "clear" stands in, the camera's never does
+        self.assertTrue(self.out(idle=2400, sensor="unavailable", second="off", sensor_minutes=31))
+        self.assertFalse(self.out(idle=2400, sensor="unavailable", second="off", sensor_minutes=29))
+        self.assertTrue(self.out(idle=2400, sensor="unavailable", camera="off", sensor_minutes=1))
+        with house(sensor="off", sensor_minutes=2, second="off", camera="off"):
             self.assertFalse(whereabouts.can_hear(NOW))
 
     def test_a_test_run_never_asks_the_real_house(self):

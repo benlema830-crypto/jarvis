@@ -72,6 +72,20 @@ class PhoneBridgeTest(unittest.TestCase):
         self.assertNotIn(b"secret-token", body)
         self.assertEqual(self.request("GET", "/health")[0], 200)
 
+    def test_the_room_camera_picture_needs_the_key_and_says_why_when_there_is_none(self):
+        import home_assistant
+        import room_camera
+        auth = {"Authorization": "Bearer secret-token"}
+        with mock.patch.object(room_camera, "jpeg", return_value=b"\xff\xd8picture") as jpeg:
+            self.assertEqual(self.request("GET", "/room.jpg")[0], 401)
+            jpeg.assert_not_called()
+            self.assertEqual(self.request("GET", "/room.jpg?view=desk", headers=auth), (200, b"\xff\xd8picture"))
+            jpeg.assert_called_once_with("desk")
+        with mock.patch.object(room_camera, "jpeg", side_effect=home_assistant.HomeError("It is in privacy mode.")):
+            status, body = self.request("GET", "/room.jpg", headers=auth)
+        self.assertEqual((status, json.loads(body)), (503, {"error": "It is in privacy mode."}))
+        self.assertIn(b'id="roomPanel"', self.request("GET", "/")[1])
+
     def test_slow_turn_does_not_hang_the_phone(self):
         self.bridge.on_message = lambda text, reply, voice: None
         with mock.patch.object(phone_bridge, "REPLY_SECONDS", 0.2):

@@ -19,6 +19,11 @@ import presence_greeting
 
 OUT_SECONDS = 30 * 60
 CACHE_SECONDS = 20
+# Second opinions, added 2026-12-01 after the main sensor sat offline for two weeks and every update was held:
+# the second presence sensor (an Aqara FP300) and the room camera's own person detection. Either saying "someone"
+# counts as someone in the room. Only the FP300 can stand in for "clear": the camera misses a person lying down.
+SECOND_SENSOR = 'binary_sensor.bedroom_presence_fp300_occupancy'
+CAMERA_PERSON = 'binary_sensor.e1_pro_person'
 _lock = threading.Lock()
 _cache = {}
 
@@ -72,7 +77,11 @@ def out_of_room(idle_seconds=None, now=None) -> bool:
         return True  # away from home, whatever the PC says: they may be using it by remote desktop
     if idle is not None and idle < OUT_SECONDS:
         return False  # at the desk within the half hour
+    if _seen_by_another():
+        return False
     sensor = _read(presence_greeting.SENSOR)
+    if _value(sensor) is None:
+        sensor = _read(SECOND_SENSOR)  # the main sensor is offline: the second one stands in
     occupied = _value(sensor)
     if occupied is None:
         return True  # the house can't say, and the PC has sat untouched: a text is the safer miss
@@ -80,6 +89,11 @@ def out_of_room(idle_seconds=None, now=None) -> bool:
         return False
     clear_for = _seconds_in_state(sensor, now)
     return clear_for is None or clear_for >= OUT_SECONDS
+
+
+def _seen_by_another() -> bool:
+    """The second presence sensor or the room camera sees someone in the room right now."""
+    return any(_value(_read(entity)) == 'on' for entity in (SECOND_SENSOR, CAMERA_PERSON))
 
 
 def can_hear(now=None) -> bool:
@@ -90,7 +104,7 @@ def can_hear(now=None) -> bool:
         return False
     if _value(_read(presence_greeting.PERSON)) not in (None, 'home'):
         return False
-    return _value(_read(presence_greeting.SENSOR)) == 'on'
+    return _value(_read(presence_greeting.SENSOR)) == 'on' or _seen_by_another()
 
 
 def describe(now=None) -> str:
@@ -102,6 +116,9 @@ def describe(now=None) -> str:
     since = _seconds_in_state(sensor, now)
     if _value(sensor) and since is not None:
         seen += f" for {int(since // 60)} minutes"
+    others = {SECOND_SENSOR: "second sensor", CAMERA_PERSON: "room camera"}
+    seeing = [name for entity, name in others.items() if _value(_read(entity)) == 'on']
+    seen += f"; {' and '.join(seeing)} see{'s' if len(seeing) == 1 else ''} someone" if seeing else ""
     facts = (f"phone {_value(phone) or 'not readable'}; bedroom sensor {seen}; "
              f"PC last used {'unknown' if idle is None else f'{int(idle // 60)} minutes ago'}")
     if out_of_room(idle, now):

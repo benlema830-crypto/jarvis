@@ -70,7 +70,7 @@ Move records and original shortcut backups are in `data/reports/ceo-separation-2
 | Performance | performance.py (data/turn_metrics.jsonl, scorecard), task_effort.py, scripts/benchmark_models.py |
 | MCP armory | mcp_connections.py (encrypted store and tool transport), mcp_oauth.py (browser authorization and token lifecycle) |
 | Where the owner is | whereabouts.py (out of the room: the phone is away from home, or the bedroom sensor and the PC have both been quiet for 30 minutes; decides whether Jarvis texts or speaks) |
-| Room camera | room_camera.py (`look_at_room` tool: one still from the Reolink E1 Pro on the bedroom shelf, through Home Assistant; and a picture to the owner's Telegram when it reports a person while their phone is away from home) |
+| Room camera | room_camera.py (`look_at_room` tool: stills from the Reolink E1 Pro on the bedroom shelf, through Home Assistant; a picture and a clip to the owner's Telegram when it reports a person while their phone is away from home; `room_camera_control`: privacy mode, siren), room_timelapse.py (a timelapse video), lights_out.py (asleep with the lights on: they go off) |
 | Paid fallback | openai_api.py (the OpenAI API on the owner's key: the conversation when the ChatGPT plan is at its limit, and one command at a time on request) |
 | Agents | agent_sessions.py (sessions and workers), terminal.py (a Claude Code run), agent.py (the screen agent), agent_models.py (which model a job runs on), parallel.py (several agents on one job, with an optional lead), cc_guard.py (what an agent may do), wsl_sandbox.py and sandbox/ (the Linux sandbox an unattended Claude agent runs in), approvals.py, task_effort.py (learned per-task effort) |
 | Direct terminal | direct_tools.py (run_command, read_file, search_text, edit_file, write_file: the conversation's own shell and file tools, through cc_guard) |
@@ -617,7 +617,44 @@ this to change when a new desk arrives.
   One alert per ten minutes; a person already there at startup or after a gap in readings is not news; the
   pictures are kept in data/room-camera/ (the last 20).
 - Privacy mode (`switch.e1_pro_privacy_mode`) takes the picture and the sensors offline: `look_at_room` says so and
-  no alert is sent. Nothing turns it on or off automatically.
-- Not built: free pan and tilt by voice (only the four aims), using the person sensor for "is the owner in the room", recordings (the camera
-  has no card). A test picture went to Telegram through the same sending path on 2026-12-01; the
-  sensor-to-alert chain is tested with a fake house only, and no real person-triggered alert has happened yet.
+  no alert is sent. The owner switches it by asking (`room_camera_control` privacy_on / privacy_off). The Watcher
+  lifts it when their phone leaves home, so the away alert works, and puts it back when the phone returns
+  (data/room-camera/state.json remembers that it should). Measured: off again gives a picture within 3 s, same aim.
+- Not built: free pan and tilt by voice (only the four aims). A test picture went to Telegram through the same
+  sending path on 2026-12-01; the sensor-to-alert chain is tested with a fake house only, and no real
+  person-triggered alert has happened yet.
+
+What was added the same evening (the owner: "do everything"), each tried on the real camera unless it says not:
+
+- A closer look: `look_at_room(view, closer)` with top, middle or bottom crops that part (45% of the height) from
+  the full 1616 by 2880 picture, so the brain gets it nearly unshrunk. On the desk aim the mouse pad's logo reads
+  and its small print does not: big print only. For "look at this" with something laid on the desk.
+- Looking round: `look_at_room("all")` gives all four aims, one picture each, named. Measured: 41 s.
+- The bed: `room_camera.bed_state()` sends one picture of the bed aim to Codex (`codex exec --image`, read-only
+  sandbox, an empty folder, low effort; the ChatGPT plan) and gets one word back: empty, asleep, awake. About 7 s
+  a look; right on a night-vision picture of the owner in bed on his phone (awake) and on the empty bed. The
+  picture is deleted after the answer. Two users:
+  - morning_wakeup.py looks before each nudge. An empty bed, seen twice 15 s apart, ends the nudges (he is up and
+    dressing, which the presence sensor and the PC can't tell); a body in it is told to Jarvis for the nudge.
+    Nothing changes when the camera can't say. Not yet run on a real morning.
+  - lights_out.py: between 10 PM and 5 AM, with the phone home, a bedroom light or desk light on and no keyboard,
+    mouse or talk for 20 minutes, it looks; "asleep" on two looks five minutes apart switches the ceiling light
+    and lamp off and runs `pc_lights.control('off', 'all')`. At most twice a night. Preference `sleep_lights`
+    (`room_camera_control` sleep_lights_on / _off). The switching-off itself has NOT been run for real: only the
+    look, and the logic against a fake room.
+- A clip after the alert: `room_camera.clip` asks Home Assistant's websocket for the live stream of
+  `camera.e1_pro_fluent` (an HLS address that needs no token) and has ffmpeg record 20 s of it, turned upright.
+  Measured: a 12 s clip is 512 by 896 at 10 frames a second, about 200 KB, and takes 10 s longer than its length.
+  The last 10 are kept.
+- The siren: `room_camera_control` siren_on sounds `siren.e1_pro_siren` for 30 s; the alert's caption tells the
+  owner to reply "siren". The camera doesn't report back. Tried once for 2 s at volume 5 with no error; nobody
+  confirmed hearing it. Passing a volume to the siren service changes the camera's speaker volume for good (it
+  was put back to 90), so the code passes none.
+- A timelapse: room_timelapse.py takes a picture of one aim every 20 s until stopped (8 hours at most), then
+  ffmpeg makes one MP4 in the owner's Videos folder and it goes to Telegram. It carries on after a restart.
+- The phone app: GET /room.jpg?view=... on the phone bridge (the phone key is needed) and a "Room camera" row in
+  hud/phone.html that shows the picture, retaken every 2.5 s while open, with the four aims as buttons.
+- Presence: whereabouts.py takes the second presence sensor (the FP300) and the camera's person detection as
+  second opinions: either seeing someone means in the room and able to hear. When the main sensor is offline the
+  FP300's "clear" stands in for it; the camera's never does, because it misses a person lying down or sitting
+  under it. The greeting and the alarm still read the main sensor only.

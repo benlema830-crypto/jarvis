@@ -256,26 +256,60 @@ def look_at_screen(active_window_only: bool = False):
 
 
 @beta_tool(eager_input_streaming=True)
-def look_at_room(view: str = "room"):
+def look_at_room(view: str = "room", closer: str = ""):
     """Take a picture with the room camera, which lies at the front edge of the bookcase in the window corner of
     the bedroom, above the desk, so you can see the room itself: "did I leave the lamp on?", "what's on my bed?",
-    "what's on my desk?", "am I at my desk?", "is anyone in my room?". For what is on the monitors use
-    look_at_screen instead.
+    "what's on my desk?", "am I at my desk?", "is anyone in my room?", "where did I leave my headphones?", and
+    "look at this" / "what does this say?" when they have put something on the desk for you. For what is on the
+    monitors use look_at_screen instead.
 
     Args:
         view: Where to aim first. "room" (the default): the middle of the room, with the foot of the bed, the
             dresser and lamp, the small window, half the closet and the desk chair. "bed": the whole bed and its
             head, the picture ledges, the dresser. "closet": the whole closet and the floor in front of it.
-            "desk": the desk top from straight above, the desk chair and whoever sits in it. The bedroom door and
-            the big window are out of view from every aim: say so instead of looking. Turning to another aim
-            takes a few seconds; the camera turns back to "room" by itself a minute later.
+            "desk": the desk top from straight above, the desk chair and whoever sits in it. "all": every aim, one
+            picture each, for finding where something is; it takes about forty seconds, so say you are having
+            a look round. The bedroom door and the big window are out of view from every aim: say so instead of
+            looking. Turning to another aim takes a few seconds; the camera turns back to "room" by itself a
+            minute later.
+        closer: Empty for the whole picture. "top", "middle" or "bottom" gives that part of the same aim at the
+            camera's full detail, about twice as sharp. Look at the whole picture first, then ask for the part
+            that holds what they mean: a label, a note or a part lying on the desk is usually "desk" with
+            "middle" or "bottom". Print smaller than a headline may still be too small; say so, don't guess.
 
     Say only what the picture shows. If what they asked about is out of view or too dark to tell, say that. The
     camera can show that a person is there, not who it is. If the result is a sentence instead of a picture, there
     was no picture: pass on the reason.
     """
     import room_camera
-    return room_camera.look(view)
+    return room_camera.look(view, closer)
+
+
+@beta_tool(eager_input_streaming=True)
+def room_camera_control(action: str, value: str = "") -> str:
+    """The room camera's switches. To see the room, use look_at_room instead.
+
+    Args:
+        action: One of:
+            status: whether the camera is on, in privacy mode, sees a person, and what its extras are doing.
+            privacy_on / privacy_off: "stop watching", "camera off", "privacy mode" / "you can look again". In
+                privacy mode it takes no pictures and sends no alerts. It lifts by itself when the owner's phone
+                leaves home and returns when they come back.
+            siren_on / siren_off: sound the camera's siren for thirty seconds, or stop it. Use siren_on when the
+                owner answers an away alert ("Someone is in your room, sir") with "siren", or asks for the siren
+                or alarm on the camera. It is loud: never for anything else.
+            timelapse_start / timelapse_stop: a picture every twenty seconds until stopped, then one video saved
+                in Videos and sent to Telegram, for watching something get built ("timelapse me building the
+                desk"). It stops itself after eight hours.
+            sleep_lights_on / sleep_lights_off: whether the lights are switched off for them when the camera
+                sees them asleep in bed late at night with the lights still on.
+        value: For timelapse_start, the aim to film: room (the default), bed, closet or desk. Otherwise empty.
+
+    Say only what the result reports: "Confirmed" means it happened, "Sent" means the command went but the camera
+    doesn't report back, and NOT CONFIRMED / NOT DONE / NOT STARTED must be passed on.
+    """
+    import room_camera
+    return room_camera.control(action, value)
 
 
 @beta_tool(eager_input_streaming=True)
@@ -2102,7 +2136,7 @@ def response_style(settings: str = '{}') -> str:
 
 
 TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, open_app, list_apps, find_files, open_path, read_clipboard,
-         look_at_screen, look_at_room, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
+         look_at_screen, look_at_room, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder,
          switch_voice, audio_output, do_on_computer, agent_status, stop_agent, terminal_task,

@@ -55,6 +55,13 @@ button.primary{background:var(--accent);color:var(--accent-ink);border-color:var
 .note b{color:var(--ink)}.note button{float:right;min-height:28px;padding:0 10px;margin:-4px -6px 0 8px;font-size:13px}
 #board{display:flex;align-items:center;gap:10px;min-height:44px;margin:12px 16px 0;padding:10px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);color:var(--ink);text-decoration:none;font-size:15px}
 #board .go{margin-left:auto;color:var(--muted);font-size:14px;white-space:nowrap}
+#room{display:flex;align-items:center;gap:10px;width:calc(100% - 32px);margin:12px 16px 0;padding:10px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);font-size:15px;text-align:left}
+#room .go{margin-left:auto;color:var(--muted);font-size:14px;white-space:nowrap}
+#roomPanel{margin:8px 16px 0;padding:12px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);display:flex;flex-direction:column;gap:10px;align-items:center}
+#roomPic{display:block;max-width:100%;max-height:52vh;border-radius:10px;background:#000}
+#roomNote{margin:0;color:var(--muted);font-size:13px;text-align:center}
+#roomAims{display:flex;gap:8px;width:100%}
+#roomAims button{flex:1;min-height:38px;padding:0 6px;font-size:14px}
 .stamp{align-self:center;font:11px var(--mono);color:var(--muted);letter-spacing:.08em}
 </style>
 </head>
@@ -64,6 +71,12 @@ button.primary{background:var(--accent);color:var(--accent-ink);border-color:var
  <button id="handsfree" type="button" hidden aria-pressed="false">Hands-free</button>
  <label><input type="checkbox" id="speak"> Jarvis voice</label></header>
 <a id="board" href="/board" hidden><span class="dot" id="boardDot"></span><span id="boardText"></span><span class="go">Agent board ›</span></a>
+<button id="room" type="button" hidden aria-expanded="false"><span>Room camera</span><span class="go" id="roomGo">Look ›</span></button>
+<section id="roomPanel" hidden>
+ <img id="roomPic" alt="The room, from the camera on the bookcase" hidden>
+ <p id="roomNote" aria-live="polite">Looking…</p>
+ <div id="roomAims"><button type="button" data-view="room" class="primary">Room</button><button type="button" data-view="bed">Bed</button><button type="button" data-view="closet">Closet</button><button type="button" data-view="desk">Desk</button></div>
+</section>
 <section class="note" id="install" hidden><button type="button" id="installHide">Later</button>
  <b>Make Jarvis an app:</b> tap the Share button, then <b>Add to Home Screen</b>. Open him from the new icon, and he'll
  run full screen and can alert you when he needs a yes or no.</section>
@@ -98,7 +111,7 @@ let key = store.get('jarvis-key');
 $('speak').checked = store.get('jarvis-speak') === '1';
 $('speak').onchange = () => store.set('jarvis-speak', $('speak').checked ? '1' : '0');
 
-function show(){ $('setup').hidden = !!key; $('form').hidden = !key; $('log').hidden = !key; }
+function show(){ $('setup').hidden = !!key; $('form').hidden = !key; $('log').hidden = !key; $('room').hidden = !key; }
 // The conversation stays on this phone (the last 60 messages), so the app opens where you left it.
 let history_ = []; try { history_ = JSON.parse(store.get('jarvis-chat') || '[]'); } catch {}
 function draw(cls, text){ const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; $('log').append(d); d.scrollIntoView({block:'end'}); }
@@ -188,6 +201,40 @@ async function agents(){
   } catch {}
 }
 setInterval(agents, 10000); document.addEventListener('visibilitychange', agents);
+
+// The room camera: a tap opens the picture, and it is taken again every few seconds while the panel is open.
+// Another aim turns the camera; it turns back to the room by itself a minute after the panel is closed.
+const room = {open: false, view: 'room', run: 0, url: null};
+async function roomLook(run){
+  if (run !== room.run || !room.open || document.hidden) return;
+  try {
+    const r = await fetch('/room.jpg?view=' + room.view, {headers:{'Authorization':'Bearer ' + key}});
+    if (run !== room.run) return;
+    if (r.ok) {
+      const url = URL.createObjectURL(await r.blob()), old = room.url;
+      $('roomPic').onload = () => { if (old) URL.revokeObjectURL(old); };
+      $('roomPic').src = room.url = url; $('roomPic').hidden = false;
+      $('roomNote').textContent = 'Live · ' + new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit', second:'2-digit'});
+    } else {
+      $('roomPic').hidden = true;
+      $('roomNote').textContent = r.status === 404 ? 'Restart Jarvis on the PC to get the room camera here.'
+        : ((await r.json().catch(() => ({}))).error || 'The room camera gave no picture.');
+    }
+  } catch { if (run === room.run) $('roomNote').textContent = "Can't reach Jarvis right now."; }
+  setTimeout(() => roomLook(run), 2500);
+}
+function roomStart(){ $('roomNote').textContent = room.view === 'room' ? 'Looking…' : 'Turning the camera…'; roomLook(++room.run); }
+$('room').onclick = () => {
+  room.open = !room.open; $('roomPanel').hidden = !room.open; $('roomGo').textContent = room.open ? 'Close' : 'Look ›';
+  $('room').setAttribute('aria-expanded', room.open);
+  if (room.open) roomStart(); else room.run++;
+};
+for (const b of $('roomAims').children) b.onclick = () => {
+  room.view = b.dataset.view;
+  for (const other of $('roomAims').children) other.className = other === b ? 'primary' : '';
+  roomStart();
+};
+document.addEventListener('visibilitychange', () => { if (room.open && !document.hidden) roomLook(++room.run); });
 
 // The installed app: offline copy of the page, and alerts (iOS allows them only from the home-screen app)
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

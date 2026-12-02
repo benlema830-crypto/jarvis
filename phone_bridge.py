@@ -361,6 +361,18 @@ def make_handler(bridge: Bridge):
                 if not bridge.allowed(self.headers):
                     return self.reply(401, {"error": "key refused"})
                 return self.pass_on(route)
+            if route == "/room.jpg":  # the room camera, for the app's "Room camera" panel
+                if not bridge.allowed(self.headers):
+                    return self.reply(401, {"error": "key refused"})
+                import home_assistant
+                import room_camera
+                try:
+                    view = self.path.partition("view=")[2].split("&")[0]
+                    return self.reply(200, room_camera.jpeg(view), "image/jpeg")
+                except home_assistant.HomeError as e:
+                    return self.reply(503, {"error": str(e)})
+                except Exception:
+                    return self.reply(503, {"error": "The room camera gave no picture."})
             if route in ("/pending", "/inbox", "/push/key"):
                 if not bridge.allowed(self.headers):
                     return self.reply(401, {"error": "key refused"})

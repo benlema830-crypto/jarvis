@@ -10,7 +10,9 @@ The routine, in order (ROUTINE below is the summary Jarvis gives when asked):
      and the owner's iPhone gets an alert, so the alarm can't go unheard.
   4. When the briefing ends, Spotify plays preferences "morning_music" (the "Jarvis Morning" playlist)
      on the default output, so on the Bose when it connected.
-  5. Every 3 minutes (up to 5 times) a nudge, until they talk to Jarvis, touch the PC or leave the room.
+  5. Every 3 minutes (up to 5 times) a nudge, until they talk to Jarvis, touch the PC or leave the room. Before
+     each nudge the room camera looks at the bed (room_camera.bed_state): an empty bed, seen twice, ends the
+     nudges, and a body still in it is told to Jarvis so he can say he sees it. No camera, no change.
 Each run's results are saved in data/morning-wakeup.json ("last_run") and shown by self_check.
 """
 import datetime
@@ -35,7 +37,7 @@ ROUTINE = ("Weekdays (Mon-Fri) at 6:40: Home Assistant wakes the PC at 6:35 if t
            "turns off and stays off until 7:10 unless asked for, the bedroom lights turn on, Jarvis reconnects the "
            "Bose speaker, an alarm tone and the morning briefing play on it (iPhone alert if the Bose can't be "
            "reached), then Spotify plays the Jarvis Morning playlist, with up to five nudges three minutes apart "
-           "until the owner is up.")
+           "until the owner is up. Before each nudge the room camera looks at the bed, and an empty bed ends them.")
 # After the briefing: preferences "morning_music" is a Spotify link or a music command ("play my Morning
 # playlist"); unset means resume whatever Spotify last played.
 DEFAULT_MUSIC = 'resume'
@@ -75,18 +77,21 @@ Briefing data:
 Speak as JARVIS, calling them "sir". No tools, no closing question, nothing invented."""
 
 
-def nudge_prompt(n, now):
+def nudge_prompt(n, now, bed=None):
     tone = ("gentle", "a touch drier", "pointed but polite", "openly amused", "the final, firm word")[min(n, 4)]
+    seen = {"asleep": " The room camera shows them still lying in bed; you may let on that you can see it.",
+            "awake": " The room camera shows them awake but still in bed; you may let on that you can see it."
+            }.get(bed, "")
     return (f"[MORNING WAKE-UP, CHECK {n + 1}] It's {now.strftime('%I:%M %p').lstrip('0')} and the owner still "
-            f"hasn't got up since your wake-up call. Give them one short sentence to get moving. Tone: {tone}. "
+            f"hasn't got up since your wake-up call.{seen} Give them one short sentence to get moving. Tone: {tone}. "
             "Don't repeat the briefing or your earlier wording. Speak as JARVIS, calling them \"sir\". No tools.")
 
 
 class Alarm:
     def __init__(self, put, read_state, call_service, briefing, idle_seconds=None, last_user_turn=None,
-                 clock=time.time, speaker_ready=None):
+                 clock=time.time, speaker_ready=None, bed_state=None):
         self.put, self.read_state, self.call_service = put, read_state, call_service
-        self.speaker_ready = speaker_ready
+        self.speaker_ready, self.bed_state = speaker_ready, bed_state
         self.briefing, self.idle_seconds = briefing, idle_seconds
         self.last_user_turn = last_user_turn or (lambda: 0.0)
         self.clock = clock
@@ -181,10 +186,28 @@ class Alarm:
             return 'up' if self.followups < MAX_FOLLOWUPS else 'gave up'
         if now_ts - self.woke_at < (self.followups + 1) * FOLLOWUP_MINUTES * 60:
             return None
+        bed = self._bed(now)
+        if bed == 'empty':  # out of bed, though still in the room and not at the PC: getting dressed
+            self.woke_at = None
+            return 'up'
         self.put({'label': 'Wake-up check', 'alarm': 1, 'output': presence_greeting.SPEAKER,
-                  'prompt': nudge_prompt(self.followups, now)})
+                  'prompt': nudge_prompt(self.followups, now, bed)})
         self.followups += 1
         return 'nudged'
+
+    def _bed(self, now):
+        """What the room camera makes of the bed, kept with the run's results. None without a camera."""
+        if not self.bed_state:
+            return None
+        try:
+            bed = self.bed_state()
+        except Exception:
+            bed = None
+        run = self.saved.setdefault('last_run', {})
+        seen = f"{now.strftime('%H:%M')} {bed or 'the camera could not say'}"
+        run['bed'] = f"{run['bed']}, {seen}" if run.get('bed') else seen
+        _save(self.saved)
+        return bed
 
 
 def start_music():
@@ -238,9 +261,10 @@ def _save(state):
     temp.replace(PATH)
 
 
-def start(put, briefing, last_user_turn, speaker_ready=None):
+def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None):
     """Run the weekday alarm in the background. False when Home Assistant isn't configured.
-    speaker_ready() says whether the Bose is connected (re-checking Bluetooth devices)."""
+    speaker_ready() says whether the Bose is connected (re-checking Bluetooth devices). bed_state() is the
+    room camera's look at the bed before each nudge."""
     import home_assistant
     try:
         home_assistant._config()
@@ -253,7 +277,7 @@ def start(put, briefing, last_user_turn, speaker_ready=None):
         idle = None
     alarm = Alarm(put, lambda entity: home_assistant._api('GET', f'/api/states/{entity}'),
                   lambda domain, service, data: home_assistant._api('POST', f'/api/services/{domain}/{service}', data),
-                  briefing, idle, last_user_turn, speaker_ready=speaker_ready)
+                  briefing, idle, last_user_turn, speaker_ready=speaker_ready, bed_state=bed_state)
 
     def loop():
         awake = False

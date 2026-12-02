@@ -78,6 +78,58 @@ class LookTest(unittest.TestCase):
             self.assertIn("bedroom door", refused)
             api.assert_not_called()
 
+    def test_a_closer_look_is_one_part_of_the_aim_at_full_detail(self):
+        with mock.patch.object(room_camera, "picture", return_value=jpeg()), \
+                mock.patch.object(room_camera, "_state", return_value="day"), \
+                mock.patch.object(home_assistant, "_api"), mock.patch.object(room_camera.time, "sleep"):
+            image, words = room_camera.look("desk", "Bottom")
+            shown = Image.open(io.BytesIO(base64.b64decode(image["source"]["data"])))
+            self.assertEqual(shown.size, (1600, 1283))      # 45% of the height, nearly unshrunk: twice the detail
+            self.assertIn("only the bottom part", words["text"])
+            self.assertIn("top, middle or bottom", room_camera.look("desk", "left"))
+
+    def test_all_gives_every_aim_named_for_finding_something(self):
+        with mock.patch.object(room_camera, "picture", return_value=jpeg((640, 360))), \
+                mock.patch.object(room_camera, "_state", return_value="day"), \
+                mock.patch.object(home_assistant, "_api") as api, mock.patch.object(room_camera.time, "sleep"):
+            blocks = room_camera.look("all")
+        self.assertEqual([b["type"] for b in blocks], ["text", "image"] * 4 + ["text"])
+        self.assertEqual([b["text"].split("'")[1] for b in blocks[0:8:2]], ["room", "bed", "closet", "desk"])
+        self.assertEqual([c.args[2]["option"] for c in api.call_args_list], ["Bed", "Closet", "Desk"])
+        self.assertIn("which aim shows it", blocks[-1]["text"])
+
+    def test_the_bed_is_one_word_from_one_picture_and_an_empty_bed_is_looked_at_twice(self):
+        answers = iter(["EMPTY", "ASLEEP", "The bed is EMPTY.", "empty", "no idea", "AWAKE"])
+        with mock.patch.object(room_camera, "_shot", side_effect=lambda view: Image.new("RGB", (90, 160))) as shot, \
+                mock.patch.object(room_camera, "ask_codex", side_effect=lambda path, prompt: next(answers)), \
+                mock.patch.object(room_camera.time, "sleep") as wait:
+            self.assertEqual(room_camera.bed_state(confirm_empty=True), "asleep")   # the second look overrules
+            self.assertEqual(room_camera.bed_state(confirm_empty=True), "empty")
+            self.assertEqual(wait.call_count, 2)
+            self.assertIsNone(room_camera.bed_state())                              # no clear word: can't say
+            self.assertEqual(room_camera.bed_state(), "awake")
+            self.assertEqual(shot.call_args.args, ("bed",))
+        with mock.patch.object(room_camera, "_shot", side_effect=home_assistant.HomeError("privacy mode")):
+            self.assertIsNone(room_camera.bed_state())
+
+    def test_a_real_question_is_never_sent_from_a_test_run(self):
+        self.assertEqual(room_camera.ask_codex("bed.jpg", "anyone?"), "")
+
+    def test_the_siren_and_privacy_say_what_was_confirmed(self):
+        states = {room_camera.SIREN: "unknown", room_camera.PRIVACY: "off"}
+        with mock.patch.object(room_camera, "_state", side_effect=states.get), \
+                mock.patch.object(room_camera, "_switch") as switch, mock.patch.object(room_camera.time, "sleep"):
+            self.assertIn("not confirmed", room_camera.control("siren on"))
+            self.assertEqual(switch.call_args.args, ("siren", "turn_on", {"entity_id": room_camera.SIREN,
+                                                                         "duration": room_camera.SIREN_SECONDS}))
+            self.assertIn("NOT CONFIRMED", room_camera.privacy(True))     # the switch never came on
+            states.update({room_camera.PRIVACY: "on", room_camera.SIREN: "unavailable"})
+            self.assertTrue(room_camera.privacy(True).startswith("Confirmed"))
+            switch.reset_mock()
+            self.assertIn("privacy mode", room_camera.siren(True))        # no siren while it is private
+            switch.assert_not_called()
+            self.assertIn("Unknown action", room_camera.control("explode"))
+
     def test_an_alert_picture_is_kept_upright(self):
         with tempfile.TemporaryDirectory() as folder, \
                 mock.patch.object(room_camera, "FOLDER", pathlib.Path(folder)):
@@ -94,14 +146,22 @@ class LookTest(unittest.TestCase):
 class House:
     """A fake Home Assistant and phone: what the camera's person sensor and the owner's phone say."""
 
-    def __init__(self, phone="not_home"):
-        self.person, self.phone, self.now = "off", phone, 1000.0
-        self.sent, self.camera_works = [], True
+    def __init__(self, phone="not_home", clip=None):
+        self.person, self.phone, self.private, self.now = "off", phone, "off", 1000.0
+        self.sent, self.camera_works, self.saved = [], True, {}
         self.watcher = room_camera.Watcher(self.read, self.take, lambda path, caption: self.sent.append((path, caption)),
-                                           keep=lambda data, now: "kept.jpg", clock=lambda: self.now)
+                                           keep=lambda data, now: "kept.jpg", clock=lambda: self.now,
+                                           record=clip, set_privacy=self.set_privacy, saved=self.saved)
 
     def read(self, entity):
-        return {"state": self.person if entity == room_camera.PERSON_SEEN else self.phone}
+        if entity == room_camera.PRIVACY:
+            return {"state": self.private}
+        if entity == room_camera.PERSON_SEEN:   # in privacy mode the camera's sensors go offline
+            return {"state": "unavailable" if self.private == "on" else self.person}
+        return {"state": self.phone}
+
+    def set_privacy(self, on):
+        self.private = "on" if on else "off"
 
     def take(self):
         if not self.camera_works:
@@ -157,6 +217,39 @@ class WatcherTest(unittest.TestCase):
         path, caption = house.sent[0]
         self.assertIsNone(path)
         self.assertIn("couldn't get a picture", caption)
+
+    def test_a_clip_follows_the_picture_and_the_alert_offers_the_siren(self):
+        house = House(clip=lambda now: "next.mp4")
+        house.sees("off")
+        house.sees("on")
+        self.assertEqual([path for path, _ in house.sent], ["kept.jpg", "next.mp4"])
+        self.assertIn('Reply "siren"', house.sent[0][1])
+        broken = House(clip=mock.Mock(side_effect=RuntimeError("no ffmpeg")))
+        broken.sees("off")
+        self.assertEqual(broken.sees("on"), "alerted")      # the picture still went
+        self.assertEqual(len(broken.sent), 1)
+
+    def test_privacy_mode_lifts_when_the_phone_leaves_and_returns_when_it_comes_home(self):
+        house = House(phone="home")
+        house.private = "on"
+        house.sees("off")
+        house.phone = "not_home"
+        house.watcher.poll()
+        self.assertEqual((house.private, house.saved["restore_privacy"]), ("off", True))
+        house.sees("off")
+        self.assertEqual(house.sees("on"), "alerted")       # so the away alert works
+        house.phone = "home"
+        self.assertEqual(house.watcher.poll(), "privacy restored")
+        self.assertEqual((house.private, house.saved["restore_privacy"]), ("on", False))
+
+    def test_a_camera_left_watching_is_not_made_private_on_the_way_home(self):
+        house = House(phone="home")
+        house.sees("off")
+        house.phone = "not_home"
+        house.sees("off")
+        house.phone = "home"
+        house.sees("off")
+        self.assertEqual((house.private, house.saved), ("off", {}))
 
 
 if __name__ == "__main__":

@@ -122,6 +122,27 @@ class AlarmTest(unittest.TestCase):
         b.woke_at = self.now - 120
         self.assertEqual(b.poll(), 'up')
 
+    def test_the_room_camera_ends_the_nudges_on_an_empty_bed_and_tells_jarvis_of_a_full_one(self):
+        seen = []
+        a = mw.Alarm(self.queued.append, lambda e: self.states[e], lambda *x: None, lambda: '', lambda: self.idle,
+                     lambda: self.last_user, clock=lambda: self.now, bed_state=lambda: seen.pop(0))
+        a.poll()
+        self.now += 60
+        self.assertIsNone(a.poll())
+        seen[:] = ['asleep', None, 'empty']                  # no look before a nudge is due
+        self.now += 2 * 60
+        self.assertEqual(a.poll(), 'nudged')
+        self.assertIn('still lying in bed', self.queued[-1]['prompt'])
+        self.now += 3 * 60
+        self.assertEqual(a.poll(), 'nudged')                 # the camera couldn't say: nudge as before
+        self.assertNotIn('camera', self.queued[-1]['prompt'])
+        self.now += 3 * 60
+        self.assertEqual(a.poll(), 'up')                     # out of bed, still in the room
+        self.assertEqual(len(self.queued), 3)
+        self.assertEqual(mw._load()['last_run']['bed'], '06:43 asleep, 06:46 the camera could not say, 06:49 empty')
+        self.now += 10 * 60
+        self.assertIsNone(a.poll())
+
     def test_gives_up_after_the_last_check_and_skips_when_away(self):
         a = self.alarm()
         a.poll()
