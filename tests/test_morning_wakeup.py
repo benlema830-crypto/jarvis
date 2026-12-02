@@ -122,6 +122,21 @@ class AlarmTest(unittest.TestCase):
         b.woke_at = self.now - 120
         self.assertEqual(b.poll(), 'up')
 
+    def test_a_sleeper_the_one_sensor_lost_has_not_left_the_room(self):
+        a = self.alarm()
+        a.poll()
+        self.states[pg.SENSOR] = {'state': 'off'}            # it loses someone lying still
+        self.states[pg.ROOM] = {'state': 'on'}               # the other sensors and the camera still have them
+        for _ in range(3):
+            self.now += 60
+            last = a.poll()
+        self.assertEqual(last, 'nudged')                     # three minutes on: still in bed, so a nudge
+        self.states[pg.ROOM] = {'state': 'off'}              # now the room really is empty
+        self.now += 60
+        self.assertIsNone(a.poll())
+        self.now += 2 * 60
+        self.assertEqual(a.poll(), 'up')
+
     def test_the_room_camera_ends_the_nudges_on_an_empty_bed_and_tells_jarvis_of_a_full_one(self):
         seen = []
         a = mw.Alarm(self.queued.append, lambda e: self.states[e], lambda *x: None, lambda: '', lambda: self.idle,

@@ -654,6 +654,31 @@ What was added the same evening (the owner: "do everything"), each tried on the 
   ffmpeg makes one MP4 in the owner's Videos folder and it goes to Telegram. It carries on after a restart.
 - The phone app: GET /room.jpg?view=... on the phone bridge (the phone key is needed) and a "Room camera" row in
   hud/phone.html that shows the picture, retaken every 2.5 s while open, with the four aims as buttons.
+- One answer for "is someone in the bedroom" (later the same night, after the owner said the lights and fan "turn
+  off and on too much" and go off on him in bed). Measured first, 5:30 to 9:20 PM with him in the room: the FP1E
+  lost him lying in bed three times (lights off after 5 minutes, back on when he moved, the fan the same after
+  15), flickered off for under 3 minutes 21 times, and each flicker released the manual-off hold. The FP300 kept
+  him in bed every time, but stays "occupied" for about 15 minutes after he leaves (seen twice with the camera
+  showing an empty room).
+  - `scripts/bedroom_room_sense.py --apply` (run 2026-12-01 21:28; backups in data/reports/bedroom-room-sense-*)
+    made `binary_sensor.bedroom_occupied` in Home Assistant, a template helper: on when the FP1E, the FP300 or
+    the camera's person detection is on, or `input_datetime.bedroom_vouched_until` lies in the future; it waits
+    one minute before going off, and is unavailable when neither presence sensor can be read (so nothing is
+    switched). The lights, fan and manual-off-hold automations follow it. Lights off after 3 clear minutes (was
+    5), fan after 10 (was 15), because the sensor itself now clears later. A light switched off by hand stays
+    off until the room has been clear for 3 minutes; a flicker no longer undoes it.
+  - room_sense.py (Jarvis): when all three say nobody for 30 s, the phone is home and a light is on (or, outside
+    23:00 to 06:40, the fan), he looks once with the camera (`room_camera.anyone`: the bed aim, one word from
+    Codex). A person: the vouch is set ten minutes ahead and he looks again just before it runs out. Nobody: no
+    more looks in that quiet spell. Each look is a line in data/room-sense.jsonl. `room_sense.describe()` says
+    what counts and why.
+  - The welcome-back greeting still times absences with the FP1E, but skips when the combined sensor had someone
+    in the room all along (getting out of bed is not coming back). The alarm's "left the room" uses the combined
+    sensor.
+  - Known cost: after he really leaves, things go off later than before, as late as about 19 minutes for the
+    lights (15 FP300 + 1 + 3). Not built: letting the camera overrule the FP300 to speed that up, because a
+    wrong "nobody" would switch the lights off on him in bed, which is the complaint this fixes. A door
+    contact sensor would settle it properly.
 - Presence: whereabouts.py takes the second presence sensor (the FP300) and the camera's person detection as
   second opinions: either seeing someone means in the room and able to hear. When the main sensor is offline the
   FP300's "clear" stands in for it; the camera's never does, because it misses a person lying down or sitting

@@ -171,7 +171,7 @@ class Alarm:
         if self.idle_seconds and self.idle_seconds() < min(60, now_ts - self.woke_at):
             return True  # touched the PC since the wake-up
         try:
-            occupied = self.read_state(presence_greeting.SENSOR)['state'] == 'on'
+            occupied = self._room_occupied()
         except Exception:
             return False
         if occupied:
@@ -179,6 +179,17 @@ class Alarm:
             return False
         self.empty_since = self.empty_since or now_ts
         return now_ts - self.empty_since >= LEFT_ROOM_SECONDS
+
+    def _room_occupied(self):
+        """Every sensor's answer together when Home Assistant has it; the one presence sensor otherwise. That
+        sensor alone loses a sleeper, which used to count as "left the room" and end the nudges."""
+        try:
+            room = self.read_state(presence_greeting.ROOM)['state']
+            if room in ('on', 'off'):
+                return room == 'on'
+        except Exception:
+            pass
+        return self.read_state(presence_greeting.SENSOR)['state'] == 'on'
 
     def _follow_up(self, now_ts, now):
         if self._up(now_ts) or self.followups >= MAX_FOLLOWUPS:

@@ -58,6 +58,17 @@ class WatcherTest(unittest.TestCase):
         self.assertEqual(self.change('on'), 'greeted')
         self.assertIn('about 10 minutes', self.queued[0]['prompt'])
 
+    def test_no_welcome_back_for_someone_the_other_sensors_had_all_along(self):
+        # lying in bed: this sensor lost them for 20 minutes, the combined room sensor never did
+        self.sensor.states[pg.ROOM] = {'state': 'on', 'last_changed': _iso(self.now - 3600)}
+        self.change('off'); self.wait(20 * 60)
+        self.assertEqual(self.change('on'), 'the other sensors had them in the room all along')
+        self.assertEqual(self.queued, [])
+        # really gone: the room emptied too, and came back on with them
+        self.change('off'); self.wait(20 * 60)
+        self.sensor.states[pg.ROOM] = {'state': 'on', 'last_changed': _iso(self.now)}
+        self.assertEqual(self.change('on'), 'greeted')
+
     def test_repeated_doorway_trips_do_not_reuse_absence_or_refund_cooldown(self):
         self.change('off'); self.wait(16 * 60); self.change('on')
         greeted = self.w.saved['last_greeted']

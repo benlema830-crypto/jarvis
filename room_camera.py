@@ -83,6 +83,13 @@ AWAKE - a person is on the bed but sitting up, moving, or holding or looking at 
 UNSURE - the bed is out of view, too dark, or you can't tell.
 Run no commands and read no files."""
 
+ROOM_QUESTION = """The attached picture is from a camera above a bedroom: the bed, the floor beside it, and at the bottom a desk chair and the end of a desk. Is a person in the room?
+Answer with exactly one word and nothing else:
+PERSON - a person, or part of one, is visible anywhere: lying in or on the bed (also under the covers, with only a head or a shape showing), sitting in the chair, standing, or on the floor.
+NOBODY - no person is visible anywhere. Bedding, pillows, clothes, a coat over the chair and the people in the pictures on the wall don't count.
+UNSURE - too dark or too unclear to tell.
+Run no commands and read no files."""
+
 _camera = threading.Lock()   # one user at a time: an aim and its picture belong together
 _aimed = ('room', 0.0)       # the last aim asked for here, and when
 
@@ -258,25 +265,37 @@ def ask_codex(image, prompt, seconds=90):
         return ''
 
 
+def _judge(question, words):
+    """One picture of the bed aim (the bed, the floor and the desk chair) and one question; which of `words` came
+    back, in lower case, or None when the camera or the model can't say. The picture is not kept."""
+    try:
+        img = _shot('bed')
+    except Exception:
+        return None
+    img.thumbnail((1280, 1280))
+    with tempfile.TemporaryDirectory(prefix='jarvis-room-') as folder:
+        path = Path(folder) / 'room.jpg'
+        img.save(path, format='JPEG', quality=85)
+        said = re.search(r'\b(' + '|'.join(words) + r')\b', ask_codex(path, question).upper())
+    return said.group(1).lower() if said else None
+
+
 def bed_state(confirm_empty=False, wait=15):
     """'empty', 'asleep' or 'awake' for the bed right now; None when the camera or the model can't say.
     With confirm_empty an empty bed is looked at a second time: the alarm stops nagging on that answer."""
     state = None
     for attempt in range(2 if confirm_empty else 1):
-        try:
-            img = _shot('bed')
-        except Exception:
-            return None
-        img.thumbnail((1280, 1280))
-        with tempfile.TemporaryDirectory(prefix='jarvis-bed-') as folder:   # the picture is not kept
-            path = Path(folder) / 'bed.jpg'
-            img.save(path, format='JPEG', quality=85)
-            said = re.search(r'\b(EMPTY|ASLEEP|AWAKE)\b', ask_codex(path, BED_QUESTION).upper())
-        state = said.group(1).lower() if said else None
+        state = _judge(BED_QUESTION, ('EMPTY', 'ASLEEP', 'AWAKE'))
         if state != 'empty' or attempt or not confirm_empty:
             break
         time.sleep(wait)
     return state
+
+
+def anyone():
+    """True when a person is in the bed, the desk chair or on the floor between them; False when nobody is; None
+    when the camera or the model can't say. For someone the presence sensors have lost (room_sense.py)."""
+    return {'person': True, 'nobody': False}.get(_judge(ROOM_QUESTION, ('PERSON', 'NOBODY')))
 
 
 # ---------- Privacy mode and the siren ----------

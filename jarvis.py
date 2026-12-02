@@ -1307,6 +1307,9 @@ def start_bridges(ears):
     import room_camera
     if room_camera.start():  # a person seen in the room while the owner's phone is away: a picture to their phone
         print("Room camera watch on.", flush=True)
+    import room_sense
+    if room_sense.start():  # both presence sensors lost someone lying still: the camera looks and vouches
+        print("Room sense on.", flush=True)
     import room_timelapse
     if room_timelapse.resume():
         print("Room timelapse carried on after the restart.", flush=True)

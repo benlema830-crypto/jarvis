@@ -14,6 +14,9 @@ import time
 from pathlib import Path
 
 SENSOR = 'binary_sensor.bedroom_presence_occupancy'
+# Every sensor's answer together (scripts/bedroom_room_sense.py). SENSOR loses someone lying in bed; this one
+# doesn't, but it is slow to clear, so it is only asked "did the room ever empty?" before a greeting.
+ROOM = 'binary_sensor.bedroom_occupied'
 PERSON = 'person.benjamin_lema'
 POLL_SECONDS = 2
 MIN_EMPTY_MINUTES = 10       # require one uninterrupted clear interval
@@ -190,6 +193,8 @@ class Watcher:
         reason = should_greet(away, now, self.saved.get('last_greeted', 0), idle, began)
         if reason:
             return reason
+        if empty_since is not None and self._never_left(empty_since):
+            return 'the other sensors had them in the room all along'
         arrived = self._arrived_home(now_ts)
         extra = ''
         if self.briefing and tier(away, arrived) != 'short':
@@ -211,6 +216,15 @@ class Watcher:
         self.put({'label': 'Welcome back', 'prompt': prompt, 'output': SPEAKER,
                   'after': lambda text: self.remember(text, style)})
         return 'greeted'
+
+    def _never_left(self, empty_since):
+        """True when the combined room sensor has said "occupied" since before this sensor lost them: they were
+        lying in bed or sitting still, and "welcome back" would be wrong. False when it can't be read."""
+        try:
+            room = self.read_state(ROOM)
+            return room['state'] == 'on' and _since(room, empty_since) < empty_since
+        except Exception:
+            return False
 
     def _arrived_home(self, now_ts):
         try:
