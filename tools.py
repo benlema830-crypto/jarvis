@@ -256,6 +256,20 @@ def look_at_screen(active_window_only: bool = False):
 
 
 @beta_tool(eager_input_streaming=True)
+def look_at_room():
+    """Take a picture with the room camera, which sits on top of the shelf in the corner of the bedroom, so you
+    can see the room itself: "is my door shut?", "did I leave the light on?", "what's on my bed?", "is anyone in
+    my room?". For what is on the monitors use look_at_screen instead.
+
+    Say only what the picture shows. If what they asked about is out of view or too dark to tell, say that. The
+    camera can show that a person is there, not who it is. If the result is a sentence instead of a picture, there
+    was no picture: pass on the reason.
+    """
+    import room_camera
+    return room_camera.look()
+
+
+@beta_tool(eager_input_streaming=True)
 def point_at_screen(x: int, y: int, label: str = "", seconds: int = 8) -> str:
     """Show the user where something is on their screen: a ring with a short label appears over it for a few
     seconds. It doesn't click or type; the mouse passes through it. Use it after look_at_screen when they ask
@@ -2079,7 +2093,7 @@ def response_style(settings: str = '{}') -> str:
 
 
 TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, open_app, list_apps, find_files, open_path, read_clipboard,
-         look_at_screen, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
+         look_at_screen, look_at_room, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder,
          switch_voice, audio_output, do_on_computer, agent_status, stop_agent, terminal_task,
@@ -2100,7 +2114,7 @@ SHOWN_RESULTS = frozenset({"run_command", "search_text", "find_files", "edit_fil
 
 
 # Looking something up is harmless however old the request is; everything else is an action.
-READ_ONLY = re.compile(r"^(?:get_|list_|read_|search_|recall_|check_|find_)|_status$|^(?:self_check|look_at_screen|"
+READ_ONLY = re.compile(r"^(?:get_|list_|read_|search_|recall_|check_|find_)|_status$|^(?:self_check|look_at_screen|look_at_room|"
                        r"held_updates|performance_report|system_status|recent_activity|watch_video)$")
 TURN_BEGAN = 0.0   # wall-clock start of the turn now running (set by jarvis.Brain.ask)
 

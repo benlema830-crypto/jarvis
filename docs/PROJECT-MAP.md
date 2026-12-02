@@ -70,6 +70,7 @@ Move records and original shortcut backups are in `data/reports/ceo-separation-2
 | Performance | performance.py (data/turn_metrics.jsonl, scorecard), task_effort.py, scripts/benchmark_models.py |
 | MCP armory | mcp_connections.py (encrypted store and tool transport), mcp_oauth.py (browser authorization and token lifecycle) |
 | Where the owner is | whereabouts.py (out of the room: the phone is away from home, or the bedroom sensor and the PC have both been quiet for 30 minutes; decides whether Jarvis texts or speaks) |
+| Room camera | room_camera.py (`look_at_room` tool: one still from the Reolink E1 Pro on the bedroom shelf, through Home Assistant; and a picture to the owner's Telegram when it reports a person while their phone is away from home) |
 | Paid fallback | openai_api.py (the OpenAI API on the owner's key: the conversation when the ChatGPT plan is at its limit, and one command at a time on request) |
 | Agents | agent_sessions.py (sessions and workers), terminal.py (a Claude Code run), agent.py (the screen agent), agent_models.py (which model a job runs on), parallel.py (several agents on one job, with an optional lead), cc_guard.py (what an agent may do), wsl_sandbox.py and sandbox/ (the Linux sandbox an unattended Claude agent runs in), approvals.py, task_effort.py (learned per-task effort) |
 | Direct terminal | direct_tools.py (run_command, read_file, search_text, edit_file, write_file: the conversation's own shell and file tools, through cc_guard) |
@@ -572,3 +573,21 @@ or one named by part of its title or program, as lines like `button "Reload" at 
   One real run on Sonnet, a read-only question, answered in 5.9 s using the tool. Not tried: a task that clicks
   from the list, and apps that expose nothing (games, canvases), where it says to use the screenshot.
 - Not used: agent-desktop's own clicking and typing by reference, which would bypass those checks.
+
+## The room camera (2026-12-01)
+
+A Reolink E1 Pro (indoor, pan and tilt) sits on top of the shelf in the corner of the bedroom, at 192.168.0.18.
+Home Assistant holds its login (the Reolink integration, entry "E1 Pro"); Jarvis only talks to Home Assistant.
+
+- `look_at_room` (`room_camera.look`): the full-size still `camera.e1_pro_snapshots_clear` (switched on by hand in
+  Home Assistant; it is off by default), shrunk to 1600 pixels and handed to the brain like a screenshot. It says
+  when the camera is in night vision. Measured once: 5.3 s for the picture.
+- `room_camera.Watcher`, started by jarvis.py: reads `binary_sensor.e1_pro_person` every 5 seconds. A change from
+  nobody to a person while `person.benjamin_lema` is anything but home sends the still to the owner's Telegram.
+  One alert per ten minutes; a person already there at startup or after a gap in readings is not news; the
+  pictures are kept in data/room-camera/ (the last 20).
+- Privacy mode (`switch.e1_pro_privacy_mode`) takes the picture and the sensors offline: `look_at_room` says so and
+  no alert is sent. Nothing turns it on or off automatically.
+- Not built: pan and tilt by voice, using the person sensor for "is the owner in the room", recordings (the camera
+  has no card). A test picture went to Telegram through the same sending path on 2026-12-01; the
+  sensor-to-alert chain is tested with a fake house only, and no real person-triggered alert has happened yet.
