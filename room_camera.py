@@ -37,8 +37,9 @@ VIEWS = {
     'door': ("Door", "the right half of the closet, the board of photos, the bedroom door, the tall bookcase beside "
                      "it, and the back of the monitors along the desk wall"),
 }
-HIDDEN = ("The desk top, the keyboard and the floor under the camera are out of view from every aim (the bookcase "
-          "it stands on hides them); only the top of the desk chair and the back of the monitors show.")
+HIDDEN = ("The desk top, the keyboard and the floor under the camera are out of view from every aim (it cannot tilt "
+          "below level, and the bookcase it stands on hides them). Of the desk only the back of the monitors shows, "
+          "and at the bottom edge of the 'room' aim the top of the desk chair and the head of whoever sits in it.")
 MOVE_SECONDS = 4      # the turn itself, then the exposure settling
 RETURN_SECONDS = 90   # by now the camera has gone back to the Room aim on its own (its guard return is 60 s)
 POLL_SECONDS = 5
