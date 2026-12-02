@@ -16,6 +16,7 @@ What comes from it:
   - Watcher: when the camera reports a person while the owner's phone is away from home, a still and then a
     twenty-second clip go to their Telegram. Only the phone decides "away": at home, the person in the room is
     nearly always the owner. Replying "siren" to the alert sounds the camera's siren (control()).
+  - room_inventory.py keeps a list of what is in the room and where, from all four aims each time the room empties.
   - privacy(): the camera's own privacy mode, for when the owner wants it not to look. The Watcher lifts it when
     their phone leaves home, so the away alert always works, and puts it back when they return.
 
@@ -247,18 +248,20 @@ def jpeg(view='room', side=1280) -> bytes:
 # ---------- Is someone in the bed? ----------
 
 def ask_codex(image, prompt, seconds=90):
-    """One picture and one question to Codex (the ChatGPT plan); what it answered, '' when it didn't. It runs in
-    an empty folder with its sandbox read-only. Replaced in tests."""
+    """One picture (or a list of them) and one question to Codex (the ChatGPT plan); what it answered, '' when it
+    didn't. It runs in an empty folder with its sandbox read-only. Replaced in tests."""
     import agent_sessions
     import testing_guard
     exe = agent_sessions.executable()
     if not exe or testing_guard.under_test():
         return ''
-    answer = Path(image).with_name('answer.txt')
+    images = [image] if isinstance(image, (str, Path)) else list(image)
+    answer = Path(images[0]).with_name('answer.txt')
+    attached = [part for path in images for part in ('--image', str(path))]
     try:
         subprocess.run([exe, 'exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only',
-                        '-c', 'model_reasoning_effort="low"', '-o', str(answer), '--image', str(image), '--', prompt],
-                       cwd=str(Path(image).parent), capture_output=True, timeout=seconds, stdin=subprocess.DEVNULL,
+                        '-c', 'model_reasoning_effort="low"', '-o', str(answer), *attached, '--', prompt],
+                       cwd=str(answer.parent), capture_output=True, timeout=seconds, stdin=subprocess.DEVNULL,
                        creationflags=subprocess.CREATE_NO_WINDOW)
         return answer.read_text(encoding='utf-8', errors='replace').strip()
     except (OSError, subprocess.SubprocessError):
@@ -517,8 +520,9 @@ def control(action, value=''):
     action = (action or '').strip().lower().replace(' ', '_')
     if action == 'status':
         import lights_out
+        import room_inventory
         import room_timelapse
-        return ' '.join([status(), room_timelapse.status(), lights_out.status()])
+        return ' '.join([status(), room_timelapse.status(), lights_out.status(), room_inventory.status()])
     if action in ('privacy_on', 'privacy_off'):
         if action == 'privacy_off':   # asked for by name: it stays off when the owner next comes home
             saved = _saved()
@@ -533,8 +537,11 @@ def control(action, value=''):
     if action in ('sleep_lights_on', 'sleep_lights_off'):
         import lights_out
         return lights_out.switch(action == 'sleep_lights_on')
+    if action in ('inventory_on', 'inventory_off'):
+        import room_inventory
+        return room_inventory.switch(action == 'inventory_on')
     return ("Unknown action. Choose status, privacy_on, privacy_off, siren_on, siren_off, timelapse_start, "
-            "timelapse_stop, sleep_lights_on or sleep_lights_off.")
+            "timelapse_stop, sleep_lights_on, sleep_lights_off, inventory_on or inventory_off.")
 
 
 def start():

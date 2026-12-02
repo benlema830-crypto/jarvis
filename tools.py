@@ -259,7 +259,7 @@ def look_at_screen(active_window_only: bool = False):
 def look_at_room(view: str = "room", closer: str = ""):
     """Take a picture with the room camera, which lies at the front edge of the bookcase in the window corner of
     the bedroom, above the desk, so you can see the room itself: "did I leave the lamp on?", "what's on my bed?",
-    "what's on my desk?", "am I at my desk?", "is anyone in my room?", "where did I leave my headphones?", and
+    "what's on my desk?", "am I at my desk?", "is anyone in my room?", and
     "look at this" / "what does this say?" when they have put something on the desk for you. For what is on the
     monitors use look_at_screen instead.
 
@@ -286,6 +286,34 @@ def look_at_room(view: str = "room", closer: str = ""):
 
 
 @beta_tool(eager_input_streaming=True)
+def room_inventory(action: str = "list") -> str:
+    """Your memory of the bedroom: what is in it and where, as the room camera last saw it. The camera looks round
+    all four aims each time the room goes empty and the list is brought up to date, so this answers at once, with
+    no picture taken: "where did I leave my headphones?", "where's my wallet?", "have you seen my keys?", "what's
+    on my dresser?", "what do you know about my room?", "did anything move while I was out?".
+
+    Args:
+        action: One of:
+            list (the default): everything in view at the last look, each thing with where it is and the camera
+                aim that shows it, then the things no longer in view with where and when each was last seen. Find
+                what they asked about in it yourself; they may call it by another name than the list does.
+            changes: what moved, appeared or went out of view between looks, with the times. "First noticed"
+                can be a thing that was there all along, and "no longer in view" can mean hidden: say it that way.
+            refresh: look round now and bring the list up to date. It takes about a minute, so say you are
+                having a look round. For "look again", "update your list", or when the list is too old to trust.
+
+    The list is a memory, not a live look. Say when the thing was seen ("on your desk, as of twenty minutes ago").
+    When they need to be sure it is there now, or the last look was before they came back into the room, follow
+    with look_at_room on the aim the list names. A thing not in the list was not in view: the camera can't see
+    into drawers, pockets or other rooms, and the bedroom door, the big window and the tall bookcase by the door
+    are out of its view. Say that; don't guess where it might be. NOT DONE means the look didn't happen: pass on
+    the reason.
+    """
+    import room_inventory as inventory
+    return inventory.control(action)
+
+
+@beta_tool(eager_input_streaming=True)
 def room_camera_control(action: str, value: str = "") -> str:
     """The room camera's switches. To see the room, use look_at_room instead.
 
@@ -303,6 +331,8 @@ def room_camera_control(action: str, value: str = "") -> str:
                 desk"). It stops itself after eight hours.
             sleep_lights_on / sleep_lights_off: whether the lights are switched off for them when the camera
                 sees them asleep in bed late at night with the lights still on.
+            inventory_on / inventory_off: whether the camera looks round the room by itself each time it goes
+                empty, to keep the list of what is where (room_inventory) up to date.
         value: For timelapse_start, the aim to film: room (the default), bed, closet or desk. Otherwise empty.
 
     Say only what the result reports: "Confirmed" means it happened, "Sent" means the command went but the camera
@@ -2136,7 +2166,7 @@ def response_style(settings: str = '{}') -> str:
 
 
 TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, open_app, list_apps, find_files, open_path, read_clipboard,
-         look_at_screen, look_at_room, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
+         look_at_screen, look_at_room, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder,
          switch_voice, audio_output, do_on_computer, agent_status, stop_agent, terminal_task,
@@ -2157,7 +2187,7 @@ SHOWN_RESULTS = frozenset({"run_command", "search_text", "find_files", "edit_fil
 
 
 # Looking something up is harmless however old the request is; everything else is an action.
-READ_ONLY = re.compile(r"^(?:get_|list_|read_|search_|recall_|check_|find_)|_status$|^(?:self_check|look_at_screen|look_at_room|"
+READ_ONLY = re.compile(r"^(?:get_|list_|read_|search_|recall_|check_|find_)|_status$|^(?:self_check|look_at_screen|look_at_room|room_inventory|"
                        r"held_updates|performance_report|system_status|recent_activity|watch_video)$")
 TURN_BEGAN = 0.0   # wall-clock start of the turn now running (set by jarvis.Brain.ask)
 

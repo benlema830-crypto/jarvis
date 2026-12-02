@@ -70,7 +70,7 @@ Move records and original shortcut backups are in `data/reports/ceo-separation-2
 | Performance | performance.py (data/turn_metrics.jsonl, scorecard), task_effort.py, scripts/benchmark_models.py |
 | MCP armory | mcp_connections.py (encrypted store and tool transport), mcp_oauth.py (browser authorization and token lifecycle) |
 | Where the owner is | whereabouts.py (out of the room: the phone is away from home, or the bedroom sensor and the PC have both been quiet for 30 minutes; decides whether Jarvis texts or speaks) |
-| Room camera | room_camera.py (`look_at_room` tool: stills from the Reolink E1 Pro on the bedroom shelf, through Home Assistant; a picture and a clip to the owner's Telegram when it reports a person while their phone is away from home; `room_camera_control`: privacy mode, siren), room_timelapse.py (a timelapse video), lights_out.py (asleep with the lights on: they go off) |
+| Room camera | room_camera.py (`look_at_room` tool: stills from the Reolink E1 Pro on the bedroom shelf, through Home Assistant; a picture and a clip to the owner's Telegram when it reports a person while their phone is away from home; `room_camera_control`: privacy mode, siren), room_timelapse.py (a timelapse video), lights_out.py (asleep with the lights on: they go off), room_inventory.py (`room_inventory` tool: the remembered list of what is in the room and where) |
 | Paid fallback | openai_api.py (the OpenAI API on the owner's key: the conversation when the ChatGPT plan is at its limit, and one command at a time on request) |
 | Agents | agent_sessions.py (sessions and workers), terminal.py (a Claude Code run), agent.py (the screen agent), agent_models.py (which model a job runs on), parallel.py (several agents on one job, with an optional lead), cc_guard.py (what an agent may do), wsl_sandbox.py and sandbox/ (the Linux sandbox an unattended Claude agent runs in), approvals.py, task_effort.py (learned per-task effort) |
 | Direct terminal | direct_tools.py (run_command, read_file, search_text, edit_file, write_file: the conversation's own shell and file tools, through cc_guard) |
@@ -642,6 +642,20 @@ What was added the same evening (the owner: "do everything"), each tried on the 
     and lamp off and runs `pc_lights.control('off', 'all')`. At most twice a night. Preference `sleep_lights`
     (`room_camera_control` sleep_lights_on / _off). The switching-off itself has NOT been run for real: only the
     look, and the logic against a fake room.
+- The remembered inventory (room_inventory.py, data/room-inventory.json): until this the camera knew only its four
+  aims and forgot each picture. Now, each time `binary_sensor.bedroom_occupied` turns off (the lights stay on three
+  more minutes), it takes all four aims and one Codex call (four `--image`s, low effort) writes one line per
+  thing: name | where | aim. The list from the look before goes in the question, so an unmoved thing keeps its
+  line word for word; `merge` then tells moved, first noticed, no longer in view and back in view apart. A thing
+  out of view stays in the list with where and when it was last seen, for "where did I leave my ...?", and is
+  dropped after 14 days. Only an empty room is looked at unasked, never in night vision, at most once in 30
+  minutes; `room_inventory` refresh looks at any time. Preference `room_inventory` (`room_camera_control`
+  inventory_on / _off). The pictures are not kept. Measured on the real room: 60 to 90 s a look, 61 then 71
+  things; the same pictures twice gave the same 60 lines; fresh pictures two minutes later kept 59 of 61 lines,
+  put nothing wrongly out of view, and "first noticed" 10 things that had been there all along (it makes out more
+  each look, so early change lists are noisy). Two independent first looks differed in a few things (a game
+  console in one, not the other). NOT yet seen: a look started by the room going empty, and Jarvis answering
+  from the list by voice.
 - A clip after the alert: `room_camera.clip` asks Home Assistant's websocket for the live stream of
   `camera.e1_pro_fluent` (an HLS address that needs no token) and has ffmpeg record 20 s of it, turned upright.
   Measured: a 12 s clip is 512 by 896 at 10 frames a second, about 200 KB, and takes 10 s longer than its length.
