@@ -19,3 +19,5 @@ voice-profile.json
 vendor/rea/
 # agent-desktop (reads windows by name) is installed by scripts/setup_agent_desktop.py, not kept in git
 vendor/agent-desktop/
+# The glasses app config holds the glasses key (scripts/setup_glasses.py writes it)
+glasses/jarvis-aiui/config.js

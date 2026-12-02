@@ -1,0 +1,12 @@
+{
+  "agentName": "Jarvis",
+  "agentDesc": "Talk to Jarvis, your own assistant on your home computer. Ask by voice; the answer shows on the display and is read aloud. Say \"look at this\" and it sees what you see.",
+  "version": "0.1.0",
+  "pages": ["pages/index/index"],
+  "window": {
+    "navigationBarTitleText": "Jarvis",
+    "backgroundColor": "#000000"
+  },
+  "permissions": ["INTERNET", "RECORD_AUDIO", "CAMERA"],
+  "networkTimeout": {"request": 90000}
+}

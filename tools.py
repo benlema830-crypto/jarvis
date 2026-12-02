@@ -286,6 +286,21 @@ def look_at_room(view: str = "room", closer: str = ""):
 
 
 @beta_tool(eager_input_streaming=True)
+def look_through_glasses():
+    """See the last picture the user took through the camera of their AI glasses (Rokid): what is in front of
+    them, from eye height, wherever they are. Use it when a message's marker ends "glasses photo]" (they have
+    just taken one for you), and for a follow-up about the same thing ("and what's that next to it?"). It takes
+    no new picture: only they can, by asking through the glasses ("look at this", "what does this say?").
+
+    Say only what the picture shows. If what they asked about is out of frame, blurred or too small to read, say
+    that and ask them to step closer and try again. The picture can show that a person is there, not who it is.
+    If the result is a sentence instead of a picture, there was no picture: pass on the reason.
+    """
+    import glasses
+    return glasses.look()
+
+
+@beta_tool(eager_input_streaming=True)
 def room_inventory(action: str = "list") -> str:
     """Your memory of the bedroom: what is in it and where, as the room camera last saw it. The camera looks round
     all four aims each time the room goes empty and the list is brought up to date, so this answers at once, with
@@ -2171,7 +2186,7 @@ def response_style(settings: str = '{}') -> str:
 
 
 TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, open_app, list_apps, find_files, open_path, read_clipboard,
-         look_at_screen, look_at_room, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
+         look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder,
          switch_voice, audio_output, do_on_computer, agent_status, stop_agent, terminal_task,
@@ -2192,7 +2207,7 @@ SHOWN_RESULTS = frozenset({"run_command", "search_text", "find_files", "edit_fil
 
 
 # Looking something up is harmless however old the request is; everything else is an action.
-READ_ONLY = re.compile(r"^(?:get_|list_|read_|search_|recall_|check_|find_)|_status$|^(?:self_check|look_at_screen|look_at_room|room_inventory|"
+READ_ONLY = re.compile(r"^(?:get_|list_|read_|search_|recall_|check_|find_)|_status$|^(?:self_check|look_at_screen|look_at_room|look_through_glasses|room_inventory|"
                        r"held_updates|performance_report|system_status|recent_activity|watch_video)$")
 TURN_BEGAN = 0.0   # wall-clock start of the turn now running (set by jarvis.Brain.ask)
 

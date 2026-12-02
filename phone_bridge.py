@@ -32,6 +32,15 @@ The agent board (the owner asked for the laptop's dashboard in the phone app, 20
 page the laptop shows (hud/board.html), marked so it sends the phone key itself. Its data, GET /agents, /jobs and
 /events, needs the key and is passed read-only to Jarvis's own page server in this process (hud.py). Nothing on
 the board starts, stops or changes anything.
+
+The glasses (the owner's Rokid AI glasses, 2026-12-02; glasses.py and docs/GLASSES.md): the app on the glasses
+reaches this bridge through the Hi Rokid app on the phone, so over the same Tailscale address. It has a key of its
+own (scripts/setup_glasses.py) that opens only these routes, because the key is packed into the app and passes
+through Rokid's servers on the way to the glasses. POST /glasses {"text"} -> {"reply", "pages", "say"}: the answer
+already cut into pages of short lines for the display, or {"photo": true} when the request is about what is in
+front of them ("look at this"); the app then takes a picture and sends it as the body of POST /glasses/photo with
+the words in the X-Jarvis-Text header. GET /glasses/feed?after=N -> answers that came after the glasses stopped
+waiting, and the open yes/no question; GET /glasses/voice/ID -> an answer spoken in the phone persona's voice (Ogg).
 """
 import collections
 import base64
@@ -45,7 +54,7 @@ import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 import wave
 
 import numpy as np
@@ -60,6 +69,8 @@ PORT = int(os.getenv("JARVIS_PHONE_PORT") or 7782)
 REPLY_SECONDS = 170   # a turn that runs longer answers "still working" instead of hanging the phone
 MAX_BODY = 8000
 MAX_AUDIO = 1_500_000  # about 45 seconds of 16 kHz speech: hands-free clips are cut at a pause, far shorter
+GLASSES_STORE = ROOT / "data" / "glasses-token.dpapi"  # the glasses app's own key: it opens only /glasses routes
+MAX_PHOTO = 8_000_000  # one picture from the glasses camera
 FEED = ROOT / "data" / "phone-feed.json"
 NOISE = {"", "you", "thank you", "thanks", "thank you for watching", "thanks for watching", "bye", "okay", "ok",
          "so", "um", "uh", "hmm", "mm"}  # what Whisper makes of a cough or a door; never a follow-up request
@@ -81,25 +92,27 @@ BOARD_MARK = (b'<body data-state="connecting">', b'<body data-state="connecting"
 LOCKOUT_FAILS, LOCKOUT_SECONDS = 10, 600
 
 
-def save_token(token: str):
+def save_token(token: str, store: Path | None = None):
     import win32crypt
+    store = store or STORE
     protected = win32crypt.CryptProtectData(token.encode(), "JARVIS Phone", None, None, None, 0)
-    STORE.parent.mkdir(parents=True, exist_ok=True)
-    temp = STORE.with_suffix(".tmp")
+    store.parent.mkdir(parents=True, exist_ok=True)
+    temp = store.with_suffix(".tmp")
     temp.write_bytes(base64.b64encode(protected))
-    os.replace(temp, STORE)
+    os.replace(temp, store)
 
 
-def load_token() -> str:
-    if not STORE.is_file():
+def load_token(store: Path | None = None) -> str:
+    store = store or STORE
+    if not store.is_file():
         return ""
     import win32crypt
-    return win32crypt.CryptUnprotectData(base64.b64decode(STORE.read_bytes()), None, None, None, 0)[1].decode()
+    return win32crypt.CryptUnprotectData(base64.b64decode(store.read_bytes()), None, None, None, 0)[1].decode()
 
 
-def new_token() -> str:
+def new_token(store: Path | None = None) -> str:
     token = secrets.token_urlsafe(32)
-    save_token(token)
+    save_token(token, store)
     return token
 
 
@@ -176,6 +189,9 @@ class Bridge:
         self.inbox = collections.deque(maxlen=60)  # the feed: Shortcut conversations and late answers
         self.inbox_id = 0
         self._inbox_lock = threading.Lock()
+        self.glasses_store = None  # where the glasses key is kept (only the real BRIDGE has one)
+        self._glasses_key = (None, "")   # (the key file's date, the key): read again when the file changes
+        self.voices = collections.OrderedDict()  # id -> words the glasses may fetch as speech (the last few)
 
     def status(self):
         return {"token": STORE.is_file(), "running": self.running, "port": PORT, "error": self.error}
@@ -200,13 +216,31 @@ class Bridge:
         threading.Thread(target=self.server.serve_forever, daemon=True, name="phone").start()
         return True
 
-    def allowed(self, headers) -> bool:
+    def glasses_token(self) -> str:
+        """The glasses key, read again whenever setup_glasses.py has replaced it (no restart needed)."""
+        if not self.glasses_store:
+            return self._glasses_key[1]
+        try:
+            stamp = self.glasses_store.stat().st_mtime
+        except OSError:
+            return ""
+        if stamp != self._glasses_key[0]:
+            try:
+                self._glasses_key = (stamp, load_token(self.glasses_store))
+            except Exception:
+                self._glasses_key = (stamp, "")
+        return self._glasses_key[1]
+
+    def allowed(self, headers, glasses=False) -> bool:
+        """The phone key opens everything; the glasses key opens only the glasses routes (`glasses`)."""
         now = time.time()
         self.fails = [t for t in self.fails if now - t < LOCKOUT_SECONDS]
         if len(self.fails) >= LOCKOUT_FAILS:
             return False
         given = headers.get("Authorization", "")
         good = bool(self.token) and hmac.compare_digest(given.encode(), f"Bearer {self.token}".encode())
+        worn = self.glasses_token() if glasses else ""
+        good = good or (bool(worn) and hmac.compare_digest(given.encode(), f"Bearer {worn}".encode()))
         owner = owner_login()
         # tailscale serve stamps who is calling; anything else on the tailnet is turned away.
         if good and owner and headers.get("Tailscale-User-Login", "").strip().lower() != owner:
@@ -240,12 +274,18 @@ class Bridge:
         approvals.answer("yes" if approve else "no")
         return {"ok": True, "reply": "Approved." if approve else "Declined. Nothing was changed."}
 
-    def ask(self, text: str, voice=False, source="app") -> tuple[str, bytes | None]:
+    def ask(self, text: str, voice=False, source="app", photo=False) -> tuple[str, bytes | None]:
         """(reply text, WAV in Jarvis's voice when asked for and it could be made). A conversation the app didn't
-        start itself (source "shortcut", or "car" for the Shortcut that loops in CarPlay) also goes in the feed,
-        so the app shows it."""
+        start itself (source "shortcut", "car" for the Shortcut that loops in CarPlay, or "glasses") also goes in
+        the feed, so the app shows it. `photo`: the glasses sent a picture with the words."""
         if source == "car" and sign_off(text, self.name() or ""):
             answer, wav = "Okay. Talk to you later.", None  # said at once; the Shortcut stops its loop on "goodbye"
+        elif source == "glasses":
+            import glasses
+            answer, wav = self._ask(text, voice, wait=glasses.wait_seconds(), glasses=True,
+                                    **({"photo": True} if photo else {}))
+            if answer.startswith("Still working on that"):
+                answer = glasses.STILL_WORKING
         else:
             answer, wav = self._ask(text, voice, car=source == "car")
         if source != "app":
@@ -254,7 +294,7 @@ class Bridge:
                 self.to_feed("jarvis", answer)
         return answer, wav
 
-    def _ask(self, text: str, voice=False, car=False) -> tuple[str, bytes | None]:
+    def _ask(self, text: str, voice=False, car=False, wait=None, **extra) -> tuple[str, bytes | None]:
         if not self.on_message:
             return "JARVIS isn't fully started yet. Try again in a moment.", None
         if not self.busy.acquire(timeout=5):
@@ -269,8 +309,8 @@ class Bridge:
                         done.set()
                         return
                 self.late_reply(answer)  # the phone stopped waiting: send it to the app instead
-            self.on_message(text, reply, voice, **({"car": True} if car else {}))
-            done.wait(REPLY_SECONDS)
+            self.on_message(text, reply, voice, **({"car": True} if car else {}), **extra)
+            done.wait(REPLY_SECONDS if wait is None else wait)
             with gate:
                 waiting[0] = False
                 if box:
@@ -291,10 +331,11 @@ class Bridge:
         except (OSError, ValueError, AttributeError, TypeError):
             pass
 
-    def to_feed(self, who: str, text: str) -> int:
+    def to_feed(self, who: str, text: str, late=False) -> int:
         with self._inbox_lock:
             self.inbox_id += 1
-            self.inbox.append({"id": self.inbox_id, "who": who, "text": str(text)[:4000], "t": time.time()})
+            self.inbox.append({"id": self.inbox_id, "who": who, "text": str(text)[:4000], "t": time.time(),
+                               **({"late": True} if late else {})})
             if self.feed_path:
                 try:
                     temp = self.feed_path.with_suffix(".tmp")
@@ -306,7 +347,7 @@ class Bridge:
 
     def late_reply(self, answer: str):
         """An answer after the phone gave up waiting: kept for the app (GET /inbox) and sent as an alert."""
-        number = self.to_feed("jarvis", answer)
+        number = self.to_feed("jarvis", answer, late=True)
         import phone_push
         if phone_push.ready():
             threading.Thread(target=phone_push.send, args=(self.name() or "Jarvis", str(answer)),
@@ -317,6 +358,56 @@ class Bridge:
         with self._inbox_lock:
             return {"items": [item for item in self.inbox if item["id"] > after], "last": self.inbox_id,
                     "name": self.name() or "Jarvis"}
+
+    def for_glasses(self, answer: str, voice=True) -> dict:
+        """An answer as the glasses app shows and speaks it: pages of short lines, and the words to read aloud
+        (with where to fetch them in the phone persona's own voice, when that is on)."""
+        import glasses
+        cols, rows = glasses.layout()
+        out = {"reply": answer, "pages": glasses.pages(answer, cols, rows), "say": glasses.spoken(answer),
+               "tts": glasses.builtin_voice(), "last": self.inbox_id}
+        if voice and out["say"] and self.speak and glasses.own_voice():
+            key = secrets.token_urlsafe(9)
+            self.voices[key] = out["say"]
+            while len(self.voices) > 6:
+                self.voices.popitem(last=False)
+            out["voice"] = f"/glasses/voice/{key}"
+        return out
+
+    def glasses_ask(self, text: str, photo=False, camera=True) -> dict:
+        """One request from the glasses. A request about what is in front of them comes back as {"photo": true}:
+        the app takes a picture and sends it with the same words (`photo`). `camera` False: the glasses could
+        not take one, so the words are answered as they are."""
+        import glasses
+        if camera and not photo and glasses.wants_photo(text):
+            return glasses.photo_request()
+        answer, _ = self.ask(text, source="glasses", photo=photo)
+        return self.for_glasses(answer)
+
+    def glasses_feed(self, after: int) -> dict:
+        """What the glasses app shows by itself while it is open: answers that came after it stopped waiting
+        (newer than `after`; a negative `after` only asks where the feed stands) and the open yes/no question."""
+        with self._inbox_lock:
+            last = self.inbox_id
+            late = [dict(i) for i in self.inbox if i.get("late") and i["id"] > after] if after >= 0 else []
+        out = {"last": last, "items": [{"id": i["id"], **self.for_glasses(i["text"])} for i in late[-3:]]}
+        question = self.pending()["question"]
+        if question:
+            out["question"] = self.for_glasses(f"Jarvis needs your OK. {question}\nTap, then say yes or no.",
+                                               voice=False)  # read by the glasses' own voice: it is not an answer
+        return out
+
+    def glasses_voice(self, key: str) -> bytes | None:
+        """The kept words for `key`, spoken in the phone persona's voice, as Ogg. None when they can't be made."""
+        words = self.voices.get(key)
+        if not words or not self.speak:
+            return None
+        try:
+            import glasses
+            wav = self.speak(words)
+            return glasses.to_ogg(wav) if wav else None
+        except Exception:
+            return None
 
     def listen(self, audio: bytes, followup: bool) -> dict:
         """One hands-free clip. Returns {"ignored"}, {"awake"} (just the name: listen for the request next) or
@@ -391,6 +482,19 @@ def make_handler(bridge: Bridge):
                     return self.reply(503, {"error": str(e)})
                 except Exception:
                     return self.reply(503, {"error": "The room camera gave no picture."})
+            if route == "/glasses/feed" or route.startswith("/glasses/voice/"):
+                if not bridge.allowed(self.headers, glasses=True):
+                    return self.reply(401, {"error": "key refused"})
+                if route == "/glasses/feed":
+                    try:
+                        after = int(self.path.partition("after=")[2].split("&")[0] or -1)
+                    except ValueError:
+                        after = -1
+                    return self.reply(200, bridge.glasses_feed(after))
+                sound = bridge.glasses_voice(route.rsplit("/", 1)[1])
+                if not sound:
+                    return self.reply(404, {"error": "no voice for that"})
+                return self.reply(200, sound, "audio/ogg")
             if route in ("/pending", "/inbox", "/push/key"):
                 if not bridge.allowed(self.headers):
                     return self.reply(401, {"error": "key refused"})
@@ -470,10 +574,27 @@ def make_handler(bridge: Bridge):
         def do_POST(self):
             route = self.path.split("?")[0]
             self._body_read = False
-            if route not in ("/ask", "/voice", "/car", "/answer", "/listen", "/push/subscribe", "/push/unsubscribe"):
+            if route not in ("/ask", "/voice", "/car", "/answer", "/listen", "/push/subscribe", "/push/unsubscribe",
+                             "/glasses", "/glasses/photo"):
                 return self.refuse(404, "Wrong address. It should end in slash ask, or slash voice.")
-            if not bridge.allowed(self.headers):
-                return self.refuse(401, "Jarvis refused the phone key. Check the Authorization header.")
+            worn = route.startswith("/glasses")
+            if not bridge.allowed(self.headers, glasses=worn):
+                return self.refuse(401, "Jarvis refused the glasses key. Run setup_glasses and build the app again."
+                                   if worn else "Jarvis refused the phone key. Check the Authorization header.")
+            if route == "/glasses/photo":
+                import glasses
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    if not 0 < size <= MAX_PHOTO:
+                        raise ValueError
+                    picture = self.rfile.read(size)
+                    self._body_read = True
+                    glasses.save_photo(picture)
+                except ValueError:
+                    return self.refuse(400, "Jarvis couldn't read that picture.")
+                words = " ".join(unquote(self.headers.get("X-Jarvis-Text", "")).split())[:3000]
+                print("(Glasses sent a photo)", flush=True)
+                return self.reply(200, bridge.glasses_ask(words or "What am I looking at?", photo=True))
             if route == "/listen":
                 try:
                     size = int(self.headers.get("Content-Length", 0))
@@ -528,11 +649,14 @@ def make_handler(bridge: Bridge):
                     raise ValueError
                 body = self.rfile.read(size)
                 self._body_read = True
-                text = str(json.loads(body).get("text", "")).strip()
+                sent = json.loads(body)
+                text = str(sent.get("text", "")).strip()
             except (ValueError, AttributeError):
                 return self.refuse(400, "Jarvis couldn't read that request. The JSON field should be called text.", spoken)
             if not text:
                 return self.refuse(400, "Jarvis got an empty message. Set the text field to Dictated Text.", spoken)
+            if route == "/glasses":
+                return self.reply(200, bridge.glasses_ask(text[:3000], camera=sent.get("camera") is not False))
             source = "car" if route == "/car" else "app" if self.headers.get("X-Jarvis-Client") == "app" else "shortcut"
             answer, wav = bridge.ask(text[:3000], voice=spoken, source=source)
             if spoken and not wav:  # "still working", "busy" and the like: still answer out loud
@@ -545,3 +669,4 @@ def make_handler(bridge: Bridge):
 
 
 BRIDGE = Bridge()
+BRIDGE.glasses_store = GLASSES_STORE
