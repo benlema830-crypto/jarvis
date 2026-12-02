@@ -133,9 +133,15 @@ export default {
     this.turn += 1;
   },
 
+  // The glasses refuse clearTimeout on a timer that was never set, so only one that exists is cleared.
+  still() {
+    if (this.timer != null) clearTimeout(this.timer);
+    this.timer = null;
+  },
+
   quiet() {
     this.visible = false;
-    clearTimeout(this.timer);
+    this.still();
     this.speaker.stop();
     if (this.mode === 'listening') {
       this.listener.cancel();
@@ -249,7 +255,7 @@ export default {
 
   // While the app is open: answers that came after it stopped waiting, and a question waiting for a yes or no.
   poll(delay) {
-    clearTimeout(this.timer);
+    this.still();
     if (!this.visible) return;
     const quietFor = Date.now() - this.active;
     const wait = delay === 0 ? 0 : (quietFor < 300000 ? FEED_MS : FEED_IDLE_MS);

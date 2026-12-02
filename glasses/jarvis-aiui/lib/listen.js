@@ -45,7 +45,7 @@ export class Listener {
   cancel() {
     if (!this.active) return;
     this.active = false;
-    clearTimeout(this.timer);
+    this.quiet();
     const recognition = this.recognition;
     this.recognition = null;
     try {
@@ -59,8 +59,14 @@ export class Listener {
     return (this.heard + ' ' + (piece || '')).replace(/\s+/g, ' ').trim();
   }
 
+  // The glasses refuse clearTimeout(null) with an error, so only a timer that exists is cleared.
+  quiet() {
+    if (this.timer != null) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
   wait(ms) {
-    clearTimeout(this.timer);
+    this.quiet();
     this.timer = setTimeout(() => this.close(), ms);
   }
 
@@ -68,7 +74,7 @@ export class Listener {
   close() {
     if (!this.active || this.ending) return;
     this.ending = true;
-    clearTimeout(this.timer);
+    this.quiet();
     this.timer = setTimeout(() => this.finish(this.current), STUCK_MS);
     try {
       this.recognition.stop();
@@ -81,7 +87,7 @@ export class Listener {
     if (!this.active) return;
     const words = this.text(piece);
     this.active = false;
-    clearTimeout(this.timer);
+    this.quiet();
     this.recognition = null;
     this.handlers.onDone(words);
   }
@@ -89,7 +95,7 @@ export class Listener {
   fail(sentence) {
     if (!this.active) return;
     this.active = false;
-    clearTimeout(this.timer);
+    this.quiet();
     this.recognition = null;
     this.handlers.onError(sentence);
   }

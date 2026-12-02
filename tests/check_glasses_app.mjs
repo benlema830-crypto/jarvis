@@ -14,8 +14,16 @@ fs.cpSync(source, work, { recursive: true });
 fs.writeFileSync(path.join(work, 'config.js'),
   "export default { origin: 'https://pc.example.ts.net/', key: 'glasses-key', lang: 'en-US' };\n");
 
+// The glasses' runtime throws on clearTimeout(null) ("Error converting from js 'null' into type 'i32'", seen in
+// Rokid's own preview, 2026-12-02), where Node shrugs. Be as strict here, so the app never relies on it.
+const clearSoftly = globalThis.clearTimeout;
+globalThis.clearTimeout = (timer) => {
+  if (timer == null) throw new TypeError("Error converting from js 'null' into type 'i32'");
+  clearSoftly(timer);
+};
+
 // ---- the package itself
-const app = JSON.parse(fs.readFileSync(path.join(work, 'app.json'), 'utf8'));
+const app =JSON.parse(fs.readFileSync(path.join(work, 'app.json'), 'utf8'));
 assert.deepEqual(app.pages, ['pages/index/index']);
 for (const name of ['INTERNET', 'RECORD_AUDIO', 'CAMERA']) assert.ok(app.permissions.includes(name), name);
 const ink = fs.readFileSync(path.join(work, 'pages', 'index', 'index.ink'), 'utf8');

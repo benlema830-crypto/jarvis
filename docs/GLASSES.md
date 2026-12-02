@@ -1,8 +1,8 @@
 # Jarvis on the Rokid glasses
 
 Bought 2026-12-02 (Rokid AI/AR Glasses with Display, used, from B&H). Built the same day, before the glasses
-arrived: everything on the PC is tested; nothing has run on real glasses yet. The last section lists what is
-proven and what is not.
+arrived: everything on the PC is tested, and the app passes Rokid's own check, packaging and browser preview;
+nothing has run on real glasses yet. The last section lists what is proven and what is not.
 
 ## What it does
 
@@ -41,7 +41,25 @@ The iPhone needs Tailscale on and the Hi Rokid app open.
 After any change to the files in `glasses\jarvis-aiui`, repeat steps 3 to 5 (import again; never choose
 "Overwrite local files" in Studio). Most changes don't need that: see the next section.
 
-One community write-up says an installed app cannot be removed from the glasses, only updated.
+Rokid's command-line tool has an `uninstall` command for apps installed in developer mode (over a USB cable,
+with ADB). One community write-up says an installed app cannot be removed otherwise, only updated.
+
+## Checking the app on the PC
+
+Rokid's command-line tool (`@yodaos-pkg/aix-cli` on npm, needs Node 20 or later) checks, packages and previews
+the app without glasses. From `C:\Users\Lemab\Jarvis`:
+
+    npx @yodaos-pkg/aix-cli check glasses\jarvis-aiui
+    npx @yodaos-pkg/aix-cli pack glasses\jarvis-aiui -o %TEMP%\jarvis.aix
+    npx @yodaos-pkg/aix-cli preview glasses\jarvis-aiui --dev
+
+`preview` prints a local address; open it in Chrome. It shows the page on a 480 by 352 display with Enter (tap)
+and arrow (swipe) buttons, in the same runtime the glasses use. It has no microphone, camera or route to the PC,
+so listening ends in "couldn't listen (network)"; that is the preview, not a fault.
+
+The same tool can install straight from the PC over a USB cable (`aix device set-dev`, then
+`aix install glasses\jarvis-aiui`). That needs ADB on the PC, which is not installed, and a cable that carries
+data. Untried; the Studio steps above are the documented way with an iPhone.
 
 ## Changing how it behaves without building the app again
 
@@ -108,15 +126,21 @@ Proven on the PC: the routes, the key rules, pages, the photo being kept and sho
 feed, the voice file being made (Opus in Ogg), and the app's own logic run in Node against stand-ins for the
 recogniser, camera, player and network.
 
+Proven with Rokid's own tool (aix-cli 0.13.0, Ink runtime 0.21.1, 2026-12-02): the app passes `aix check` with
+no findings, packages into an 8 KB `.aix`, and runs in the browser preview: it opens, a full page of eight
+38-letter lines fits the 480-wide display at 18 px (ordinary sentences use about two thirds of the width; a line
+of all capitals just fits), pages turn, a tap starts listening, and a failure shows as a sentence. The preview
+found one real fault, since fixed: the runtime throws on `clearTimeout(null)`, which stopped the app on opening.
+
 Not proven until the glasses are here:
 
-- That the app builds in AIUI Studio and installs with an iPhone. The app follows Rokid's published AIUI
-  documents and three working community apps, but it has never been packaged.
+- That the app installs through AIUI Studio with an iPhone. It packages with Rokid's command-line tool, but
+  Studio's own build and the install have not been tried.
 - That requests through Hi Rokid reach a `ts.net` address (one community setup does this over plain http).
 - Speech recognition quality and how quickly it decides you have finished.
 - That the camera returns a photo to the app, and how long a photo takes to send over Bluetooth.
 - That the PC-made voice plays (the documents cover Ogg/Opus bytes; untried). The built-in voice is the fallback.
-- That text fits the display at 38 letters and 18 px.
+- That text fits on the real display as it does in the preview (the glasses' font may be wider or narrower).
 - Whether "Hi Rokid, open Jarvis" opens it, or the name needs changing in Studio.
 
 Not built: alerts on the display while the app is closed (Rokid's way to do that goes through their cloud and a
