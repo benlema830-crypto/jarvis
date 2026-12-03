@@ -40,7 +40,7 @@ through Rokid's servers on the way to the glasses. POST /glasses {"text"} -> {"r
 already cut into pages of short lines for the display, or {"photo": true} when the request is about what is in
 front of them ("look at this"); the app then takes a picture and sends it as the body of POST /glasses/photo with
 the words in the X-Jarvis-Text header. GET /glasses/feed?after=N -> answers that came after the glasses stopped
-waiting, and the open yes/no question; GET /glasses/voice/ID -> an answer spoken in the phone persona's voice (Ogg).
+waiting, and the open yes/no question; GET /glasses/voice/ID -> an answer spoken in Jarvis's VoiceStudio voice (or the phone persona's, by preference), as Ogg.
 """
 import collections
 import base64
@@ -171,11 +171,38 @@ def owner_login() -> str:
     return value.strip().lower() if isinstance(value, str) else ""
 
 
+def in_background(work):
+    threading.Thread(target=work, daemon=True, name="glasses-voice").start()
+
+
+class Voice:
+    """Words for the glasses and the speech made from them, made once: by whichever comes first, the early start
+    or the glasses asking. A second asker waits for the first."""
+
+    def __init__(self, words: str, speak):
+        self.words, self.speak = words, speak
+        self.lock = threading.Lock()
+        self.sound, self.tried = None, False
+
+    def ogg(self) -> bytes | None:
+        with self.lock:
+            if not self.tried:
+                self.tried = True
+                try:
+                    import glasses
+                    wav = self.speak(self.words)
+                    self.sound = glasses.to_ogg(wav) if wav else None
+                except Exception:
+                    self.sound = None
+            return self.sound
+
+
 class Bridge:
     def __init__(self):
         self.on_message = None   # (text, reply, voice) -> None; set by jarvis.py. reply(str, wav=None) answers.
         #                          A request from the car also passes car=True.
         self.speak = None        # text -> WAV bytes in the phone voice; set by jarvis.py so /voice always returns audio
+        self.speak_jarvis = None  # text -> WAV bytes in JARVIS's own VoiceStudio voice (the glasses); set by jarvis.py
         self.running = False
         self.error = ""
         self.token = ""
@@ -190,7 +217,7 @@ class Bridge:
         self._inbox_lock = threading.Lock()
         self.glasses_store = None  # where the glasses key is kept (only the real BRIDGE has one)
         self._glasses_key = (None, "")   # (the key file's date, the key): read again when the file changes
-        self.voices = collections.OrderedDict()  # id -> words the glasses may fetch as speech (the last few)
+        self.voices = collections.OrderedDict()  # id -> the speech the glasses may fetch (the last few), see Voice
 
     def status(self):
         return {"token": STORE.is_file(), "running": self.running, "port": PORT, "error": self.error}
@@ -372,18 +399,23 @@ class Bridge:
             return {"items": [item for item in self.inbox if item["id"] > after], "last": self.inbox_id,
                     "name": self.name() or "Jarvis"}
 
-    def for_glasses(self, answer: str, voice=True) -> dict:
+    def for_glasses(self, answer: str, voice=True, early=False) -> dict:
         """An answer as the glasses app shows and speaks it: pages of short lines, and the words to read aloud
-        (with where to fetch them in the phone persona's own voice, when that is on)."""
+        (with where to fetch them in a voice made here: JARVIS's VoiceStudio voice, or the phone persona's).
+        `early`: start making the speech now, while the answer travels to the glasses, so it is ready when they
+        ask (VoiceStudio takes a second or two). Only for a fresh answer: the feed is asked again and again."""
         import glasses
         cols, rows = glasses.layout()
         out = {"reply": answer, "pages": glasses.pages(answer, cols, rows), "say": glasses.spoken(answer),
                "tts": glasses.builtin_voice(), "last": self.inbox_id, "wake": glasses.wake(self.name() or "")}
-        if voice and out["say"] and self.speak and glasses.own_voice():
+        speak = (self.speak_jarvis or self.speak) if glasses.as_jarvis() else self.speak
+        if voice and out["say"] and speak and glasses.own_voice():
             key = secrets.token_urlsafe(9)
-            self.voices[key] = out["say"]
+            made = self.voices[key] = Voice(out["say"], speak)
             while len(self.voices) > 6:
                 self.voices.popitem(last=False)
+            if early:
+                in_background(made.ogg)
             out["voice"] = f"/glasses/voice/{key}"
         return out
 
@@ -398,7 +430,7 @@ class Bridge:
         if camera and not photo and glasses.wants_photo(text):
             return glasses.photo_request()
         answer, _ = self.ask(text, source="glasses", photo=photo)
-        return self.for_glasses(answer)
+        return self.for_glasses(answer, early=True)
 
     def glasses_feed(self, after: int) -> dict:
         """What the glasses app shows by itself while it is open: answers that came after it stopped waiting
@@ -417,16 +449,9 @@ class Bridge:
         return out
 
     def glasses_voice(self, key: str) -> bytes | None:
-        """The kept words for `key`, spoken in the phone persona's voice, as Ogg. None when they can't be made."""
-        words = self.voices.get(key)
-        if not words or not self.speak:
-            return None
-        try:
-            import glasses
-            wav = self.speak(words)
-            return glasses.to_ogg(wav) if wav else None
-        except Exception:
-            return None
+        """The kept words for `key`, spoken, as Ogg. None when they can't be made."""
+        made = self.voices.get(key)
+        return made.ogg() if made else None
 
     def listen(self, audio: bytes, followup: bool) -> dict:
         """One hands-free clip. Returns {"ignored"}, {"awake"} (just the name: listen for the request next) or

@@ -6,7 +6,9 @@ nothing has run on real glasses yet. The last section lists what is proven and w
 
 ## What it does
 
-- Say "Hi Rokid, open Jarvis", then talk. The answer shows on the display and is read aloud.
+- Say "Hi Rokid, open Jarvis", then talk. The answer shows on the display and is read aloud in Jarvis's own
+  voice, the VoiceStudio one he has at the PC (made on the PC while the answer travels, so it is ready when the
+  glasses ask). On the glasses he answers as himself, not as the phone persona FRIDAY.
 - Tap the temple to talk again. Tap while listening to send at once; swipe while listening to cancel.
 - Long answers come as pages: swipe forward and back.
 - "Look at this", "what does this say", "what am I looking at": the glasses take a photo and Jarvis answers
@@ -16,7 +18,7 @@ nothing has run on real glasses yet. The last section lists what is proven and w
 - When Jarvis needs a yes or no, the question shows on the glasses. Tap and say "yes" or "no".
 - Everything said through the glasses also shows in the phone app's conversation.
 - Keep listening (off unless you turn it on): say "keep listening" to Jarvis on the glasses. While the app is
-  open, saying "Jarvis" (or the phone persona's name) then works like a tap: "Jarvis, turn the fan off". The
+  open, saying "Jarvis" then works like a tap: "Jarvis, turn the fan off". The
   hint reads 'Say "Jarvis", or tap'. It hears nothing while Jarvis is talking, so its own voice can't wake it.
   After 10 quiet minutes it closes to spare the battery (the hint goes back to "Tap to talk"); a tap opens it
   again. "Stop listening" turns it off. It cannot work with the app closed: then it is still
@@ -78,7 +80,7 @@ the next request:
 | `glasses_cols` | 38 | Letters per line. Lower it if lines run off the edge. |
 | `glasses_rows` | 7 | Lines per page (8 at most). |
 | `glasses_wait_seconds` | 50 | How long the glasses wait before "still working". |
-| `glasses_voice` | `jarvis` | `jarvis`: the phone persona's own voice. `glasses`: the built-in voice. |
+| `glasses_voice` | `jarvis` | `jarvis`: Jarvis himself, in his VoiceStudio voice. `phone`: the phone persona (FRIDAY) and her voice; her name then also wakes keep listening. `glasses`: Jarvis, read by the built-in voice. |
 | `glasses_builtin_voice` | `English_radiant_girl` | Which built-in voice. `English_Trustworthy_Man` is a male one. |
 | `glasses_photo_mode` | `telephoto` | `telephoto` for reading and one object; `wide` or `default` for a scene. |
 | `glasses_photo_quality` | `normal` | `high` is sharper and slower to send. |
@@ -95,6 +97,7 @@ Which words ask for a photo is the list `_PHOTO` in `glasses.py`.
 | "Jarvis refused the key" | Run `setup_glasses.py` and build the app again (steps 3 to 5). |
 | "Not set up yet" | `config.js` was missing when the app was built. Run step 2, then 3 to 5. |
 | It answers in silence | Set `glasses_voice` to `glasses`. If that speaks, the PC-made voice file isn't playing. |
+| It speaks in a woman's voice, not Jarvis's | VoiceStudio couldn't make the speech, so the glasses fell back to their built-in voice. Check VoiceStudio is running (Jarvis reopens it); the next answer tries again. |
 | Text runs off the edge or is too small | Change `glasses_cols`; the font size is in `pages\index\index.ink`. |
 | It sends before you finish talking | Raise `PAUSE_MS` in `lib\listen.js` (and `lib\ear.js`) and build again. |
 | Keep listening is on but the hint says "Tap to talk" | It closed: quiet minutes passed, or the glasses closed the microphone and wouldn't let it open again by itself. Tap. |

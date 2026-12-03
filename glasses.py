@@ -6,8 +6,9 @@ so it can be changed on the PC without building the app again: how the answer is
 aloud, when a request needs a photo, and which voice speaks.
 
 Preferences (all optional): "glasses_cols" and "glasses_rows" (letters per line and lines per page; 38 and 7),
-"glasses_wait_seconds" (how long the glasses wait before "still working"; 50), "glasses_voice" ("jarvis": the
-phone persona's own voice, played on the glasses; "glasses": the glasses' built-in voice), "glasses_builtin_voice"
+"glasses_wait_seconds" (how long the glasses wait before "still working"; 50), "glasses_voice" ("jarvis": JARVIS
+himself, in his VoiceStudio voice, played on the glasses; "phone": the phone persona, FRIDAY, in her voice;
+"glasses": the glasses' built-in voice), "glasses_builtin_voice"
 (which built-in voice; "English_radiant_girl"), "glasses_photo_mode" ("telephoto", "wide" or "default") and
 "glasses_photo_quality" ("normal", "high" or "low"), "glasses_wake" (keep listening: while the app is open,
 saying "Jarvis" works like a tap; off unless turned on) and "glasses_wake_minutes" (quiet minutes before keep
@@ -62,9 +63,22 @@ def wait_seconds() -> int:
     return _number("glasses_wait_seconds", 50, 10, 170)
 
 
+def voice_choice() -> str:
+    """"jarvis" (the default: JARVIS answers as himself, in the VoiceStudio voice he has at the PC), "phone" (the
+    phone persona and her voice) or "glasses" (the glasses' built-in voice)."""
+    value = preferences.read().get("glasses_voice")
+    value = value.strip().lower() if isinstance(value, str) else ""
+    return value if value in ("phone", "glasses") else "jarvis"
+
+
 def own_voice() -> bool:
-    """True when answers are spoken on the glasses in the phone persona's own voice, not the built-in one."""
-    return preferences.read().get("glasses_voice", "jarvis") != "glasses"
+    """True when answers are spoken on the glasses in a voice made on the PC, not the built-in one."""
+    return voice_choice() != "glasses"
+
+
+def as_jarvis() -> bool:
+    """True when JARVIS answers on the glasses as himself, not as the phone persona."""
+    return voice_choice() != "phone"
 
 
 def wants_photo(text: str) -> bool:
@@ -132,9 +146,9 @@ _WAKE_OFF = re.compile(r"^(?:please\s+)?(?:stop|turn off|switch off|no more)\s+(
 
 def wake(name: str = "") -> dict:
     """Keep listening, as the app needs it: on or off, the quiet minutes before it closes, and the names that wake
-    it ("jarvis", and the phone persona's name when that is another)."""
+    it ("jarvis", and the phone persona's name when she answers on the glasses)."""
     names = ["jarvis"]
-    if name and name.strip().lower() not in names:
+    if name and not as_jarvis() and name.strip().lower() not in names:
         names.append(name.strip().lower())
     return {"on": preferences.read().get("glasses_wake") is True,
             "minutes": _number("glasses_wake_minutes", 10, 1, 120), "names": names}

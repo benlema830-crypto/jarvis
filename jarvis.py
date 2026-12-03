@@ -902,12 +902,25 @@ def phone_voice_wav(voice: Voice, text: str) -> bytes | None:
     return phone_bridge.to_wav(samples, RATE) if samples.size else None
 
 
+def jarvis_voice_wav(voice: Voice, text: str) -> bytes | None:
+    """The text as a WAV in his own PC voice (VoiceStudio), made a sentence or so at a time like his speech at
+    the PC: the engine drifts on long passages."""
+    import numpy as np
+    import phone_bridge
+    from voice import MAX_CHUNK_CHARS, sentences
+    text = text.strip()
+    pieces = [voice.synthesize(part) for part in (sentences(text) if len(text) > MAX_CHUNK_CHARS else [text])]
+    pieces = [piece for piece in pieces if piece.size]
+    return phone_bridge.to_wav(np.concatenate(pieces), RATE) if pieces else None
+
+
 def respond_phone(brain: Brain, voice: Voice, item: dict):
     """A request from the owner's iPhone over Tailscale: the reply goes back to the phone, from the
     phone persona (FRIDAY by default) and in its voice when the phone asked for audio."""
     said, wav = [], None
-    name = phone_persona()[0]
     worn = item.get("glasses")  # the Rokid glasses: True, or "photo" when a picture came with the words
+    import glasses
+    name = "" if worn and glasses.as_jarvis() else phone_persona()[0]  # on the glasses he is himself by default
     marker = ("[Via Phone" + (f" as {name}" if name else "") + (", in the car" if item.get("car") else "")
               + (", glasses photo" if worn == "photo" else ", on the glasses" if worn else "") + "]")
     prompt = item["prompt"].replace("[Via Phone]", marker, 1)
@@ -1663,6 +1676,7 @@ def main():
         print("Lights-out watch on.", flush=True)
     import phone_bridge
     phone_bridge.BRIDGE.speak = lambda text: phone_voice_wav(voice, text)
+    phone_bridge.BRIDGE.speak_jarvis = lambda text: jarvis_voice_wav(voice, text)  # the glasses
     import desk_bridge
     desk_bridge.BRIDGE.speak = lambda text: phone_bridge.to_wav(voice.synthesize(text), RATE)  # his own voice
     voice.also_play = lambda samples: desk_bridge.BRIDGE.to_laptop(samples, RATE)  # "Speak on laptop" on the board

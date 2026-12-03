@@ -228,7 +228,10 @@ class GlassesRouteTest(unittest.TestCase):
         prefs = {}
         with mock.patch.object(glasses.preferences, "read", side_effect=lambda: dict(prefs)),                 mock.patch.object(glasses.preferences, "update", side_effect=lambda **change: prefs.update(change)):
             body = self.request("POST", "/glasses", {"text": "what time is it"})[1]
-            self.assertEqual(body["wake"], {"on": False, "minutes": 10, "names": ["jarvis", "friday"]})
+            self.assertEqual(body["wake"], {"on": False, "minutes": 10, "names": ["jarvis"]})
+            prefs["glasses_voice"] = "phone"  # FRIDAY answers on the glasses: her name wakes them too
+            self.assertEqual(glasses.wake("Friday")["names"], ["jarvis", "friday"])
+            del prefs["glasses_voice"]
             body = self.request("POST", "/glasses", {"text": "Keep listening."})[1]
             self.assertTrue(body["wake"]["on"])
             self.assertIn("Keep listening is on", body["reply"])
@@ -260,11 +263,14 @@ class GlassesRouteTest(unittest.TestCase):
             said.append(text)
             return phone_bridge.to_wav(phone_bridge.np.zeros(2400, "float32"), 24000)
         self.bridge.speak = speak
-        body = self.request("POST", "/glasses", {"text": "hi"})[1]
+        with mock.patch.object(phone_bridge, "in_background"):  # no early start: made when the glasses ask
+            body = self.request("POST", "/glasses", {"text": "hi"})[1]
         self.assertTrue(body["voice"].startswith("/glasses/voice/"))
-        self.assertEqual(said, [])  # nothing is spoken until the glasses ask for it
+        self.assertEqual(said, [])
         status, sound = self.request("GET", body["voice"])
         self.assertEqual((status, sound[:4], said), (200, b"OggS", ["echo: hi"]))
+        self.assertEqual(self.request("GET", body["voice"])[0], 200)
+        self.assertEqual(said, ["echo: hi"])  # made once, however often it is fetched
         with mock.patch.object(self.bridge, "pending", return_value={"question": "Send it?"}):
             for _ in range(10):  # an open question, asked about every few seconds, must not push the answer out
                 self.assertNotIn("voice", self.request("GET", "/glasses/feed?after=0")[1]["question"])
@@ -273,6 +279,31 @@ class GlassesRouteTest(unittest.TestCase):
         self.assertEqual(self.request("GET", body["voice"], key="wrong")[0], 401)
         with mock.patch.object(glasses.preferences, "read", return_value={"glasses_voice": "glasses"}):
             self.assertNotIn("voice", self.request("POST", "/glasses", {"text": "hi"})[1])
+
+    def test_jarvis_speaks_on_the_glasses_in_his_own_voice_made_while_the_answer_travels(self):
+        made = {"jarvis": [], "phone": []}
+
+        def speaker(who):
+            def speak(text):
+                made[who].append(text)
+                return phone_bridge.to_wav(phone_bridge.np.zeros(2400, "float32"), 24000)
+            return speak
+        self.bridge.speak, self.bridge.speak_jarvis = speaker("phone"), speaker("jarvis")
+        started = []
+        with mock.patch.object(phone_bridge, "in_background", side_effect=started.append):
+            body = self.request("POST", "/glasses", {"text": "hi"})[1]
+            self.assertEqual(len(started), 1)  # the speech is started before the glasses ask for it
+            started[0]()
+            self.assertEqual(made, {"jarvis": ["echo: hi"], "phone": []})
+            self.assertEqual(self.request("GET", body["voice"])[1][:4], b"OggS")
+            self.assertEqual(made["jarvis"], ["echo: hi"])  # the glasses got the speech already made
+            self.bridge.late_reply("Done.")
+            self.request("GET", "/glasses/feed?after=0")
+            self.assertEqual(len(started), 1)  # the feed is asked often: its speech is made only when fetched
+        with mock.patch.object(glasses.preferences, "read", return_value={"glasses_voice": "phone"}):
+            body = self.request("POST", "/glasses", {"text": "yo"})[1]
+            self.request("GET", body["voice"])
+        self.assertEqual(made["phone"], ["echo: yo"])
 
 
 class SetupTest(unittest.TestCase):
@@ -323,20 +354,34 @@ class GlassesAppTest(unittest.TestCase):
 
 
 class GlassesPromptTest(unittest.TestCase):
-    def ask(self, item):
+    def ask(self, item, prefs=None):
         seen = []
         with mock.patch.object(jarvis, "respond", side_effect=lambda b, v, prompt, say: seen.append(prompt)), \
                 mock.patch.object(jarvis, "phone_persona", return_value=("FRIDAY", "kokoro:bf_emma")), \
+                mock.patch.object(glasses.preferences, "read", return_value=prefs or {}), \
                 mock.patch.object(jarvis.hud, "emit"):
             jarvis.respond_phone(mock.Mock(), mock.Mock(), {"phone": lambda reply, wav: None, **item})
         return seen[0]
 
     def test_a_glasses_request_is_marked_and_a_photo_says_so(self):
         self.assertEqual(self.ask({"prompt": "[Via Phone] lights off", "glasses": True}),
-                         "[Via Phone as FRIDAY, on the glasses] lights off")
+                         "[Via Phone, on the glasses] lights off")  # JARVIS himself, not the phone persona
         self.assertEqual(self.ask({"prompt": "[Via Phone] what is this", "glasses": "photo"}),
-                         "[Via Phone as FRIDAY, glasses photo] what is this")
+                         "[Via Phone, glasses photo] what is this")
         self.assertEqual(self.ask({"prompt": "[Via Phone] hi", "glasses": False}), "[Via Phone as FRIDAY] hi")
+        self.assertEqual(self.ask({"prompt": "[Via Phone] lights off", "glasses": True}, {"glasses_voice": "phone"}),
+                         "[Via Phone as FRIDAY, on the glasses] lights off")
+
+    def test_his_glasses_voice_is_made_a_sentence_or_so_at_a_time(self):
+        voice = mock.Mock()
+        voice.synthesize.side_effect = lambda text: phone_bridge.np.ones(10, "float32")
+        long = "This is the first sentence of a long answer, and it goes on for quite a while. " * 5
+        wav = jarvis.jarvis_voice_wav(voice, long)
+        self.assertGreater(voice.synthesize.call_count, 1)
+        self.assertEqual(wav[:4], b"RIFF")
+        voice.synthesize.reset_mock()
+        jarvis.jarvis_voice_wav(voice, "Done.")
+        voice.synthesize.assert_called_once_with("Done.")
 
     def test_the_markers_are_stripped_from_a_reply_and_the_rules_explain_them(self):
         self.assertEqual(jarvis.without_marker("[Via Phone as FRIDAY, on the glasses] Done."), "Done.")
