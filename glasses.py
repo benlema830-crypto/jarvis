@@ -9,7 +9,10 @@ Preferences (all optional): "glasses_cols" and "glasses_rows" (letters per line 
 "glasses_wait_seconds" (how long the glasses wait before "still working"; 50), "glasses_voice" ("jarvis": the
 phone persona's own voice, played on the glasses; "glasses": the glasses' built-in voice), "glasses_builtin_voice"
 (which built-in voice; "English_radiant_girl"), "glasses_photo_mode" ("telephoto", "wide" or "default") and
-"glasses_photo_quality" ("normal", "high" or "low").
+"glasses_photo_quality" ("normal", "high" or "low"), "glasses_wake" (keep listening: while the app is open,
+saying "Jarvis" works like a tap; off unless turned on) and "glasses_wake_minutes" (quiet minutes before keep
+listening closes to spare the battery; 10). Saying "keep listening" or "stop listening" on the glasses switches
+it (toggle()); the app learns the setting from every answer and feed (wake()).
 
 The photo: the glasses camera's last picture is kept as one file, data/glasses/photo.jpg, replaced by the next
 one. Nothing older is kept.
@@ -117,6 +120,38 @@ def builtin_voice() -> str:
     default is a Mandarin one, so an English one is always named."""
     value = preferences.read().get("glasses_builtin_voice")
     return value.strip() if isinstance(value, str) and value.strip() else "English_radiant_girl"
+
+
+# "Keep listening" / "turn on always listening" -> on; "stop listening" / "turn off keep listening" -> off.
+# Only the whole request: "remind me to keep listening to that podcast" is an ordinary request.
+_WAKE_ON = re.compile(r"^(?:please\s+)?(?:turn on|start|switch on)?\s*(?:keep|always) listening"
+                      r"(?:\s+for (?:me|jarvis|my voice))?(?:\s+mode)?(?:\s+please)?$", re.I)
+_WAKE_OFF = re.compile(r"^(?:please\s+)?(?:stop|turn off|switch off|no more)\s+(?:keep\s+|always\s+)?listening"
+                       r"(?:\s+for (?:me|jarvis|my voice))?(?:\s+mode)?(?:\s+please)?$", re.I)
+
+
+def wake(name: str = "") -> dict:
+    """Keep listening, as the app needs it: on or off, the quiet minutes before it closes, and the names that wake
+    it ("jarvis", and the phone persona's name when that is another)."""
+    names = ["jarvis"]
+    if name and name.strip().lower() not in names:
+        names.append(name.strip().lower())
+    return {"on": preferences.read().get("glasses_wake") is True,
+            "minutes": _number("glasses_wake_minutes", 10, 1, 120), "names": names}
+
+
+def toggle(text: str) -> str | None:
+    """A request that only switches keep listening: switch it and say so. None for any other request."""
+    said = " ".join(text.replace("’", "'").split()).strip(" .!?,")
+    if _WAKE_ON.match(said):
+        preferences.update(glasses_wake=True)
+        minutes = _number("glasses_wake_minutes", 10, 1, 120)
+        return (f"Keep listening is on. While this app is open, say Jarvis instead of tapping. "
+                f"It stops after {minutes} quiet minutes; a tap starts it again.")
+    if _WAKE_OFF.match(said):
+        preferences.update(glasses_wake=False)
+        return "Keep listening is off. Tap to talk."
+    return None
 
 
 def photo_request() -> dict:

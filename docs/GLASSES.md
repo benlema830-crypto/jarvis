@@ -15,6 +15,13 @@ nothing has run on real glasses yet. The last section lists what is proven and w
   by itself when it is done (while the app is open). It also reaches the phone app as usual.
 - When Jarvis needs a yes or no, the question shows on the glasses. Tap and say "yes" or "no".
 - Everything said through the glasses also shows in the phone app's conversation.
+- Keep listening (off unless you turn it on): say "keep listening" to Jarvis on the glasses. While the app is
+  open, saying "Jarvis" (or the phone persona's name) then works like a tap: "Jarvis, turn the fan off". The
+  hint reads 'Say "Jarvis", or tap'. It hears nothing while Jarvis is talking, so its own voice can't wake it.
+  After 10 quiet minutes it closes to spare the battery (the hint goes back to "Tap to talk"); a tap opens it
+  again. "Stop listening" turns it off. It cannot work with the app closed: then it is still
+  "Hi Rokid, open Jarvis". Rokid offers no way to change the "Hi Rokid" wake word on this model (looked into
+  2026-12-03), and changing it ourselves would mean rooting the glasses.
 
 ## How it connects
 
@@ -75,6 +82,8 @@ the next request:
 | `glasses_builtin_voice` | `English_radiant_girl` | Which built-in voice. `English_Trustworthy_Man` is a male one. |
 | `glasses_photo_mode` | `telephoto` | `telephoto` for reading and one object; `wide` or `default` for a scene. |
 | `glasses_photo_quality` | `normal` | `high` is sharper and slower to send. |
+| `glasses_wake` | `false` | Keep listening. Saying "keep listening" / "stop listening" on the glasses sets it. |
+| `glasses_wake_minutes` | 10 | Quiet minutes before keep listening closes (1 to 120). |
 
 Which words ask for a photo is the list `_PHOTO` in `glasses.py`.
 
@@ -87,7 +96,9 @@ Which words ask for a photo is the list `_PHOTO` in `glasses.py`.
 | "Not set up yet" | `config.js` was missing when the app was built. Run step 2, then 3 to 5. |
 | It answers in silence | Set `glasses_voice` to `glasses`. If that speaks, the PC-made voice file isn't playing. |
 | Text runs off the edge or is too small | Change `glasses_cols`; the font size is in `pages\index\index.ink`. |
-| It sends before you finish talking | Raise `PAUSE_MS` in `lib\listen.js` and build again. |
+| It sends before you finish talking | Raise `PAUSE_MS` in `lib\listen.js` (and `lib\ear.js`) and build again. |
+| Keep listening is on but the hint says "Tap to talk" | It closed: quiet minutes passed, or the glasses closed the microphone and wouldn't let it open again by itself. Tap. |
+| Keep listening wakes up when nobody said Jarvis | The names are in `glasses.wake()`; misheard words show on the display while it listens. |
 | Every request fails though the phone app works | The phone's link may want plain http. See the note below. |
 
 If secure requests fail through the phone, another person's setup used plain http inside the tailnet:
@@ -116,7 +127,8 @@ it at once (then build the app again).
 | Pages, what is read aloud, when a photo is needed, the kept photo | `glasses.py` |
 | The `look_through_glasses` tool | `tools.py` |
 | The "on the glasses]" and "glasses photo]" markers and what Jarvis is told about them | `jarvis.py` |
-| The app on the glasses | `glasses\jarvis-aiui` |
+| The app on the glasses | `glasses\jarvis-aiui` (`lib\ear.js`: keep listening) |
+| Keep listening: the setting and "keep listening" / "stop listening" | `glasses.py` (`wake`, `toggle`) |
 | Key and config | `scripts\setup_glasses.py` |
 | Tests | `tests\test_glasses.py`, `tests\check_glasses_app.mjs` (the app run against stand-ins) |
 
@@ -132,7 +144,20 @@ no findings, packages into an 8 KB `.aix`, and runs in the browser preview: it o
 of all capitals just fits), pages turn, a tap starts listening, and a failure shows as a sentence. The preview
 found one real fault, since fixed: the runtime throws on `clearTimeout(null)`, which stopped the app on opening.
 
+Keep listening (added 2026-12-03): tested against stand-ins (the name, words after it, its own voice ignored,
+tap/swipe, reopening, giving up, the quiet-minutes close, switching off), passes `aix check` and `aix pack`, and
+runs in the browser preview without errors (the preview has no microphone, so there it gives up and says
+"Tap to try again", as it should).
+
 Not proven until the glasses are here:
+
+- Whether the glasses keep one listening session open for minutes. Rokid's docs say listening must be started
+  by a user action; keep listening is opened on opening the app or a tap and then kept open, never restarted
+  by itself unless the glasses close it. If they close it often, it will keep asking for a tap. The same rule
+  may also affect the ordinary listening, which starts by itself when the app opens.
+- How much battery keep listening uses, and how often it wakes by mistake.
+- Whether the glasses say when the voice has finished (if not, keep listening waits a time worked out from the
+  answer's length before it listens again).
 
 - That the app installs through AIUI Studio with an iPhone. It packages with Rokid's command-line tool, but
   Studio's own build and the install have not been tried.

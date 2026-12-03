@@ -224,6 +224,35 @@ class GlassesRouteTest(unittest.TestCase):
         self.assertNotIn("question", self.request("GET", "/glasses/feed?after=0")[1])
         self.assertEqual(self.request("GET", "/glasses/feed", key="wrong")[0], 401)
 
+    def test_keep_listening_is_switched_by_saying_so_and_every_answer_and_feed_carries_it(self):
+        prefs = {}
+        with mock.patch.object(glasses.preferences, "read", side_effect=lambda: dict(prefs)),                 mock.patch.object(glasses.preferences, "update", side_effect=lambda **change: prefs.update(change)):
+            body = self.request("POST", "/glasses", {"text": "what time is it"})[1]
+            self.assertEqual(body["wake"], {"on": False, "minutes": 10, "names": ["jarvis", "friday"]})
+            body = self.request("POST", "/glasses", {"text": "Keep listening."})[1]
+            self.assertTrue(body["wake"]["on"])
+            self.assertIn("Keep listening is on", body["reply"])
+            self.assertEqual(prefs, {"glasses_wake": True})
+            self.assertTrue(self.request("GET", "/glasses/feed?after=0")[1]["wake"]["on"])
+            prefs["glasses_wake_minutes"] = 500
+            self.assertEqual(self.request("GET", "/glasses/feed")[1]["wake"]["minutes"], 120)
+            body = self.request("POST", "/glasses", {"text": "stop listening"})[1]
+            self.assertFalse(body["wake"]["on"])
+            self.assertEqual(body["reply"], "Keep listening is off. Tap to talk.")
+        # switching is answered on the spot: Jarvis's brain never saw those two
+        self.assertEqual([call[0] for call in self.calls], ["what time is it"])
+
+    def test_only_a_request_that_is_all_about_keep_listening_switches_it(self):
+        with mock.patch.object(glasses.preferences, "update") as update:
+            for said in ("remind me to keep listening to that podcast", "stop listening to music",
+                         "why do you keep listening", "always listening devices are creepy"):
+                self.assertIsNone(glasses.toggle(said), said)
+            update.assert_not_called()
+            for said in ("turn on always listening", "Please keep listening for me.", "start keep listening mode"):
+                self.assertIn("is on", glasses.toggle(said), said)
+            for said in ("Turn off keep listening.", "stop always listening please", "no more listening"):
+                self.assertIn("is off", glasses.toggle(said), said)
+
     def test_the_answer_can_be_fetched_in_the_phone_voice_as_ogg(self):
         said = []
 

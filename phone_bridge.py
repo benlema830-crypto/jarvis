@@ -378,7 +378,7 @@ class Bridge:
         import glasses
         cols, rows = glasses.layout()
         out = {"reply": answer, "pages": glasses.pages(answer, cols, rows), "say": glasses.spoken(answer),
-               "tts": glasses.builtin_voice(), "last": self.inbox_id}
+               "tts": glasses.builtin_voice(), "last": self.inbox_id, "wake": glasses.wake(self.name() or "")}
         if voice and out["say"] and self.speak and glasses.own_voice():
             key = secrets.token_urlsafe(9)
             self.voices[key] = out["say"]
@@ -392,6 +392,9 @@ class Bridge:
         the app takes a picture and sends it with the same words (`photo`). `camera` False: the glasses could
         not take one, so the words are answered as they are."""
         import glasses
+        switched = None if photo else glasses.toggle(text)
+        if switched:
+            return self.for_glasses(switched)
         if camera and not photo and glasses.wants_photo(text):
             return glasses.photo_request()
         answer, _ = self.ask(text, source="glasses", photo=photo)
@@ -399,11 +402,14 @@ class Bridge:
 
     def glasses_feed(self, after: int) -> dict:
         """What the glasses app shows by itself while it is open: answers that came after it stopped waiting
-        (newer than `after`; a negative `after` only asks where the feed stands) and the open yes/no question."""
+        (newer than `after`; a negative `after` only asks where the feed stands), the open yes/no question, and
+        whether keep listening is on."""
+        import glasses
         with self._inbox_lock:
             last = self.inbox_id
             late = [dict(i) for i in self.inbox if i.get("late") and i["id"] > after] if after >= 0 else []
-        out = {"last": last, "items": [{"id": i["id"], **self.for_glasses(i["text"])} for i in late[-3:]]}
+        out = {"last": last, "items": [{"id": i["id"], **self.for_glasses(i["text"])} for i in late[-3:]],
+               "wake": glasses.wake(self.name() or "")}
         question = self.pending()["question"]
         if question:
             out["question"] = self.for_glasses(f"Jarvis needs your OK. {question}\nTap, then say yes or no.",

@@ -63,7 +63,11 @@ class FakePlayer {
 globalThis.SpeechRecognition = FakeRecognition;
 globalThis.AudioPlayer = FakePlayer;
 globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-globalThis.speechSynthesis = { speak: (words, mode) => made.spoken.push([words.text, words.voice, mode]) };
+let speechEnds = false;   // whether the built-in voice says when it has finished (the real one may not)
+globalThis.speechSynthesis = { speak: (words, mode) => {
+  made.spoken.push([words.text, words.voice, mode]);
+  if (speechEnds) setTimeout(() => words.onend && words.onend(), 0);
+} };
 globalThis.wx = { media: { createCameraContext: () => ({
   takePhoto: async (options) => { made.photos.push(options); return { data: new Uint8Array([1, 2, 3]).buffer, mimeType: 'image/webp' }; },
 }) } };
@@ -220,6 +224,83 @@ view = open({});
 view.onHide();
 assert.equal(view.mode, 'idle');
 assert.equal(made.recognisers.at(-1).state, 'aborted');
+
+// 9. Keep listening. The PC says it is on with an answer: from then on one session stays open, and "Jarvis"
+//    works like a tap. It hears nothing while Jarvis talks, so its own voice saying "Jarvis" doesn't wake it.
+view.onUnload();
+const on = { on: true, minutes: 10, names: ['jarvis', 'friday'] };
+routes = {
+  'POST /glasses': (options) => answer('Done: ' + JSON.parse(options.body).text + '. Jarvis out.', { wake: on }),
+  'GET /glasses/feed': { body: { items: [], last: 4, wake: on } },
+};
+speechEnds = true;
+made.calls.length = 0;
+view = open({ prompt: 'what time is it' });
+await settle(800);                            // answered, read out, then a short pause
+let ear = made.recognisers.at(-1);
+assert.equal(ear.continuous, true, 'one session that stays open');
+assert.equal(ear.state, 'on');
+assert.equal(view.data.hint, 'Say "Jarvis", or tap');
+let sessions = made.recognisers.length;
+ear.hear('so anyway I told him', true);
+assert.equal(view.mode, 'idle', 'talk without the name is ignored');
+ear.hear('hey Jarvis turn the', false);
+assert.deepEqual([view.mode, shown(view)], ['listening', ['turn the']]);
+ear.hear('hey Jarvis turn the fan off', true);
+assert.deepEqual(shown(view), ['turn the fan off']);
+speechEnds = false;                           // this answer goes on being read out
+await settle(1300);                           // the quiet moment ends the request
+assert.equal(JSON.parse(made.calls.filter((c) => c.route === '/glasses').at(-1).options.body).text, 'turn the fan off');
+assert.deepEqual(shown(view), ['Done: turn the fan off. Jarvis out.']);
+ear.hear('Jarvis out', true);                 // its own voice
+assert.equal(view.mode, 'idle', 'muted while Jarvis talks');
+// a tap still works, and stops the voice
+made.calls.length = 0;
+tap(view);
+assert.equal(view.mode, 'listening');
+ear.hear('lights on', true);
+tap(view);
+await settle();
+assert.equal(JSON.parse(made.calls.at(-1).options.body).text, 'lights on');
+assert.equal(made.recognisers.length, sessions, 'the same session the whole time');
+// a swipe cancels and it goes back to waiting for the name
+view.hush();
+view.arm();
+ear.hear('Friday', true);
+assert.equal(view.mode, 'listening', "the phone persona's name works too");
+swipe(view);
+assert.deepEqual([view.mode, shown(view), ear.state], ['idle', ['Cancelled.'], 'on']);
+assert.equal(view.ear.state, 'watching');
+// the glasses close the session by themselves: it opens again; if they keep closing it at once, a tap is needed
+ear.end();
+assert.equal(made.recognisers.length, sessions + 1);
+for (let i = 0; i < 4; i += 1) made.recognisers.at(-1).end();
+assert.equal(view.ear.running, false);
+assert.equal(view.data.hint, 'Tap to talk');
+tap(view);
+assert.deepEqual([view.ear.running, view.ear.state, view.mode], [true, 'hearing', 'listening'], 'a tap opens it again');
+for (let i = 0; i < 4; i += 1) made.recognisers.at(-1).end();   // and it fails in the middle of a request
+assert.deepEqual([view.mode, view.data.status, shown(view)], ['idle', 'JARVIS', ["The glasses couldn't listen. Tap to", 'try again.']]);
+tap(view);
+swipe(view);
+// after the quiet minutes it closes to spare the battery
+view.setWake({ on: true, minutes: 0.001, names: ['jarvis'] });
+view.arm();
+await settle(150);
+assert.equal(view.ear.running, false);
+assert.equal(made.recognisers.at(-1).state, 'aborted');
+// turned off on the PC: it closes, and the hint goes back
+view.setWake(on);
+view.arm();
+assert.equal(view.ear.running, true);
+view.news({ items: [], last: 4, wake: { on: false } });
+assert.deepEqual([view.ear.running, made.recognisers.at(-1).state, view.data.hint], [false, 'aborted', 'Tap to talk']);
+// and the app going away closes it
+view.setWake(on);
+view.arm();
+view.onHide();
+assert.deepEqual([view.ear.running, made.recognisers.at(-1).state], [false, 'aborted']);
+view.onUnload();
 
 fs.rmSync(work, { recursive: true, force: true });
 console.log('glasses app: ok');
