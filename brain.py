@@ -1,11 +1,10 @@
 """Local knowledge graph and a companion UI for the running Blue Jarvis."""
 import ast
 import json
-import os
 from pathlib import Path
+from instance_config import BRAIN_PORT as PORT
 
 ROOT = Path(__file__).resolve().parent
-PORT = int(os.getenv("JARVIS_BRAIN_PORT", "7781"))
 
 
 def snapshot():

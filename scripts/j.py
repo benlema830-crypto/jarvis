@@ -10,11 +10,13 @@ The folder you are in is passed along, so "this folder" means where you typed th
 """
 import json
 import os
+from pathlib import Path
 import sys
 import urllib.error
 import urllib.request
 
-PORT = int(os.getenv("JARVIS_HUD_PORT", "7778"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from instance_config import HUD_PORT as PORT  # noqa: E402
 MARKS = {"confirmed": "[ok]", "sent": "[->]", "waiting": "[..]", "unknown": "[??]", "failed": "[XX]"}
 WORDS = {"confirmed": "confirmed", "sent": "sent, not read back", "waiting": "waiting for your OK",
          "unknown": "could not confirm", "failed": "failed"}

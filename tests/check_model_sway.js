@@ -4,7 +4,7 @@ function checkModelSway(brain) {
   if (/modelSway|stepModelSway|moveModelSway/.test(brain)) throw Error('Air-resistance layer is still present');
   const projection = brain.slice(brain.indexOf('function project(n)'), brain.indexOf('let settling ='));
   return new Function(`
-    const W=1000,H=800,FOCAL=620,centerX=()=>500;
+    const W=1000,H=800,FOCAL=620,centerX=()=>500,graphMini=false;
     const G={is3d:true,cam:{yaw:0,pitch:0,zoom:1,panX:0,panY:0,target:{x:0,y:0,z:0}}};
     ${projection}
     const n={x:80,y:40,z:0,r:5};project(n);

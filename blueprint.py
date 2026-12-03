@@ -1419,7 +1419,6 @@ def measuring_sheet(spec, out_dir):
 
 
 def write_parts_list(spec, out_dir):
-    units = spec.get("units_shown", "mm")
     rows = bill(spec)
     header = ["Status", "Qty", "Name", "Group", "Size (mm)", "Material", "Make/buy", "Standard or product",
               "Where to buy", "Cost each (USD)", "Sizes from", "Confidence", "Notes"]
@@ -1627,7 +1626,7 @@ def _status_line(spec):
     if c["floating"]:
         bits.append(f"{len(c['floating'])} floating parts")
     if c["joints"]:
-        bits.append(f"{c['joints']} joints" + (f", and moving them: " + "; ".join(
+        bits.append(f"{c['joints']} joints" + (", and moving them: " + "; ".join(
             f"{x['a']} hits {x['b']} at {x['at']}{x['unit']} on {x['joint_name']}" for x in c["motion"][:4])
             if c["motion"] else ", all moving clear"))
     if c["power"]["draw_w"]:
@@ -1771,7 +1770,7 @@ def measure(text):
                                  if m.get("value_mm") is not None and m["letter"] in {x["letter"] for x in new["measurements"]}})
         new, fusion_note, shown, folder_out = _finish_round(new, "reworked around measurements")
         left = checks(new)["open_measurements"]
-        return (f"The blueprint is reworked around your measurements, sir." + (f" Still to measure: {', '.join(left)}." if left else " That's every measurement."),
+        return ("The blueprint is reworked around your measurements, sir." + (f" Still to measure: {', '.join(left)}." if left else " That's every measurement."),
                 f"[BLUEPRINT] Reworked around {said}. {_status_line(new)}{fusion_note}{shown} Packet: {folder_out}.")
     _run("measurements", job)
     return f"Recorded {said}. Reworking the model around them now; I'll say when it's rebuilt."
@@ -1851,7 +1850,6 @@ def undo():
 
 def status():
     spec = load()
-    c = checks(spec)
     with _lock:
         busy = STATE["busy"]
     lines = [_status_line(spec)]

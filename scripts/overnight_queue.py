@@ -7,11 +7,13 @@ import time
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from instance_config import HUD_PORT  # noqa: E402
 REPORTS = ROOT / 'data' / 'reports'
 STATE = REPORTS / 'overnight-queue.json'
 STOP = ROOT / 'data' / 'STOP-OVERNIGHT'
 LOCK = ROOT / 'data' / 'overnight-queue.lock'
-BASE = 'http://127.0.0.1:7778'
+BASE = f'http://127.0.0.1:{HUD_PORT}'
 
 
 def api(path, body=None):

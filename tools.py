@@ -856,7 +856,7 @@ def forget(fact: str) -> str:
 
 @beta_tool(eager_input_streaming=True)
 def set_reminder(message: str, minutes_from_now: float = 0, at: str = "", timer: bool = False) -> str:
-    """Set a reminder or timer. You'll be prompted to tell the user when it's due, even after a restart.
+    """Set a reminder or timer. Jarvis announces the message directly when due, even after a restart.
 
     Args:
         message: What to remind them of, e.g. "take the pizza out".

@@ -701,7 +701,6 @@ def _usage_tokens(usage, fallback):
 
 def _build(request, image, about, scene_id, views=None):
     config, progress = settings(), _Progress()
-    import agent_models
     scene = {"id": scene_id, "title": "", "request": request, "setup": "", "steps": [], "versions": [],
              "created": time.time(), "updated": time.time(), "picture": bool(image)}
 
@@ -797,7 +796,6 @@ def _next():
 
 def _edit(request, repair=False, views=None):
     config, progress = settings(), _Progress()
-    import agent_models
     with _lock:
         scene = STATE["scene"]
     notes = []
@@ -1436,7 +1434,6 @@ def _match(names, words):
 def _revise(scene, prompt, images, label, effort):
     """Send the script back with a request and apply what comes back. Returns (the new scene, the patch).
     Raises ValueError when nothing changed. The caller holds the work lock."""
-    import agent_models
     config, progress, notes = settings(), _Progress(), []
 
     def on(kind, value):
@@ -1812,7 +1809,6 @@ def video(words=""):
 # ---------- Variants side by side ----------
 
 def _variants(request):
-    import agent_models
     config, progress = settings(), _Progress()
     try:
         with _lock:

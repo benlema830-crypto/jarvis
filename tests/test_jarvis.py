@@ -5,6 +5,7 @@ Run:  .venv\\Scripts\\python.exe -m unittest discover tests
 
 import datetime
 import os
+from pathlib import Path
 import sys
 import tempfile
 import threading
@@ -129,16 +130,77 @@ class ReminderTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             reminders.parse_time(at="half past never")
 
+    def test_due_message_uses_local_speech_when_the_brain_is_unavailable(self):
+        import jarvis
+        for timer, kind in ((False, "Reminder"), (True, "Timer")):
+            with mock.patch.object(jarvis.hud, "commands") as commands:
+                jarvis.announce_reminder({"message": "Take the pizza out", "timer": timer})
+            item = commands.put.call_args.args[0]
+            self.assertEqual(jarvis.brief_update(None, None, item), f"{kind}: Take the pizza out")
+            self.assertTrue(item["chime"])
+            self.assertNotIn("prompt", item)
+
     def test_add_cancel_and_due(self):
         item = reminders.add("take the pizza out", time.time() - 1)
         reminders.add("call mum", time.time() + 3600)
         self.assertIn("Cancelled", reminders.cancel("mum"))
         fired = []
-        stop = reminders.start(fired.append)
-        self.addCleanup(stop.set)  # never leave a thread polling the real reminders file
-        time.sleep(1.5)
+        self.poll_once(fired.append)
         self.assertEqual([r["id"] for r in fired], [item["id"]])
         self.assertEqual(reminders.pending(), [])
+
+    def poll_once(self, on_due):
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False, True]
+        with mock.patch.object(reminders.threading, "Thread") as thread:
+            reminders.start(on_due, stop)
+            thread.call_args.kwargs["target"]()
+
+    def test_failed_delivery_retries_and_other_due_items_still_fire(self):
+        first = reminders.add("try again", time.time() - 5)
+        second = reminders.add("deliver now", time.time() - 4)
+        future = reminders.add("later", time.time() + 3600)
+        delivered = []
+
+        def deliver(item):
+            if item == first:
+                raise RuntimeError("queue unavailable")
+            delivered.append(item)
+
+        self.poll_once(deliver)
+        self.assertEqual(delivered, [second])
+        self.assertEqual(reminders.pending(), [first, future])
+        self.poll_once(delivered.append)
+        self.assertEqual(delivered, [second, first])
+        self.assertEqual(reminders.pending(), [future])
+
+    def test_invalid_due_time_cannot_enter_the_saved_queue(self):
+        kept = reminders.add("valid", time.time() + 3600)
+        for due in (float("nan"), float("inf"), 1e100):
+            with self.subTest(due=due), self.assertRaises(ValueError):
+                reminders.add("invalid", due)
+        self.assertEqual(reminders.pending(), [kept])
+
+    def test_adding_to_damaged_storage_preserves_it(self):
+        path = Path(reminders.PATH)
+        original = b'[{"message": "still recoverable"'
+        path.write_bytes(original)
+        with self.assertRaises(ValueError):
+            reminders.add("new", time.time() + 60)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_read_error_cannot_overwrite_existing_reminders(self):
+        kept = reminders.add("keep this", time.time() + 3600)
+        real_open = open
+
+        def deny_read(path, *args, **kwargs):
+            if path == reminders.PATH:
+                raise PermissionError("temporarily locked")
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=deny_read), self.assertRaises(OSError):
+            reminders.add("new", time.time() + 60)
+        self.assertEqual(reminders.pending(), [kept])
 
 
 class TerminalGuardTest(unittest.TestCase):

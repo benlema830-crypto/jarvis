@@ -331,7 +331,7 @@ class Brain:
         direct_tools.cancel = self.cancel  # "stop" also ends a command the turn is running
         self._speech_lock = threading.Lock()
         saved = preferences.read().get('conversation_model')
-        if saved:
+        if saved is not None:
             if (isinstance(saved, dict) and set(saved) == {'provider', 'model'} and
                     saved.get('provider') in model_provider.PROVIDERS and isinstance(saved.get('model'), str) and
                     re.fullmatch(r'[A-Za-z0-9_./:-]{1,100}', saved['model'])):
@@ -431,6 +431,12 @@ class Brain:
         """Stream sentences using a provider fixed for the entire tool turn."""
         self._refresh_context()
         config = self.selection.begin()
+        try:
+            self._ask_with_provider(config, text, speak)
+        finally:
+            self.selection.end()
+
+    def _ask_with_provider(self, config, text, speak):
         if config != self.config:
             if self._codex_brain is not None:
                 self._codex_brain.close()
@@ -550,7 +556,6 @@ class Brain:
                                         first[0] if first else None, time.monotonic() - began, outcome)
             except OSError:
                 pass
-            self.selection.end()
 
     def _tool(self, block):
         """run_tool for the subscription brains, with a few spoken words if it keeps the owner waiting."""
@@ -1013,6 +1018,12 @@ def _safe(fn, *args):
         return f"Unavailable ({type(e).__name__})."
 
 
+def announce_reminder(reminder):
+    kind = "Timer" if reminder["timer"] else "Reminder"
+    text = f"{kind}: {reminder['message']}"
+    hud.commands.put({"label": text, "chime": True, "say": text})
+
+
 def _upcoming_reminders() -> str:
     soon = [r for r in reminders.pending() if r["due"] < time.time() + 24 * 3600]
     return "\n".join("  - " + reminders.describe(r) for r in soon) or "None."
@@ -1328,11 +1339,6 @@ def main():
     if "--voices" in sys.argv:
         demo_voices()
         return
-    if saved_provider() not in model_provider.PROVIDERS:
-        print("Jarvis's brain must be Claude (Claude Code sign-in), Codex (ChatGPT sign-in) or local (Ollama). "
-              "Set conversation_model in data/preferences.json to one of them.")
-        sys.exit(1)
-
     _mutex = single_instance()  # noqa: F841 - held for the life of the process
     self_state.mark_started()  # when he started and on which commit, so he can tell what's live
     text_mode = "--text" in sys.argv
@@ -1348,7 +1354,9 @@ def main():
 
     # Load the voice and ears while the briefing info is fetched in the background
     with ThreadPoolExecutor() as ex:
-        briefing = ex.submit(lambda: (wait_for_network(), gather_briefing_context())[1])
+        briefing = None
+        if "--quiet-start" not in sys.argv:
+            briefing = ex.submit(lambda: (wait_for_network(), gather_briefing_context())[1])
         voice_health.phase("loading_voice")
         voice = Voice(voice=os.getenv("JARVIS_VOICE", "bm_george"),
                       speed=float(os.getenv("JARVIS_VOICE_SPEED", "1.0")),
@@ -1360,8 +1368,10 @@ def main():
             voice_health.phase("loading_microphone")
             ears = Ears(accepting=turns.idle)
         voice_health.bind(voice=voice, ears=ears, text_mode=text_mode)
-        voice_health.phase("briefing")
-        briefing_prompt = briefing.result()
+        briefing_prompt = None
+        if briefing is not None:
+            voice_health.phase("briefing")
+            briefing_prompt = briefing.result()
     print(f"Voice engine: {voice.engine}", flush=True)
     hud.info.update(voice=voice.engine, voice_choice=voice.choice, ears=ears.transcribe.device if ears else "keyboard",
                     output=voice.output or "Windows default", mic=ears.mic if ears else "")
@@ -1455,12 +1465,6 @@ def main():
                         lambda: ears.level if ears and hud._state in {'listening', 'standby'} else 0.0)
     activity.start_logger()
 
-    def on_due(r):
-        kind = "timer" if r["timer"] else "reminder"
-        hud.commands.put({"label": f"{kind.title()}: {r['message']}", "chime": True,
-                          "prompt": f"[REMINDER DUE] The user's {kind} has gone off: \"{r['message']}\". "
-                                    "Tell them now, briefly."})
-
     def on_question(question: str):
         hud.commands.put({"label": "Needs your OK", "chime": True,
                           "say": question})
@@ -1526,11 +1530,11 @@ def main():
     tools.SESSIONS.on_done = on_session_done
 
     hud.emit("state", state="thinking")
-    if '--quiet-start' not in sys.argv:
+    if briefing_prompt is not None:
         respond(brain, voice, briefing_prompt)
         voice.wait()
 
-    reminders.start(on_due)  # after the briefing, so overdue reminders don't talk over it
+    reminders.start(announce_reminder)  # after the briefing, so overdue reminders don't talk over it
     import vault_log
     vault_log.start_journal()  # daily notes in the vault for finished days (Codex only, never paid APIs)
     import research

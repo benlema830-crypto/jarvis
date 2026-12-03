@@ -59,13 +59,12 @@ import wave
 
 import numpy as np
 
-from instance_config import HUD_PORT
+from instance_config import HUD_PORT, PHONE_PORT as PORT
 import preferences
 
 ROOT = Path(__file__).resolve().parent
 STORE = ROOT / "data" / "phone-token.dpapi"
 PAGE = ROOT / "hud" / "phone.html"
-PORT = int(os.getenv("JARVIS_PHONE_PORT") or 7782)
 REPLY_SECONDS = 170   # a turn that runs longer answers "still working" instead of hanging the phone
 MAX_BODY = 8000
 MAX_AUDIO = 1_500_000  # about 45 seconds of 16 kHz speech: hands-free clips are cut at a pause, far shorter

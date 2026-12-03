@@ -7,7 +7,7 @@ function checkHandInertia(brain, modes) {
   const pointer = brain.slice(brain.indexOf("canvas.addEventListener('pointerdown'"), brain.indexOf("canvas.addEventListener('dblclick'"));
   return new Function(`
     const G={cam:{yaw:0,pitch:0,panX:0,panY:0,velocityYaw:0,velocityPitch:0},is3d:true,orbit:false};
-    const reduced={matches:false}; let settling=0,drag=null,taps=0;
+    const graphMini=false, reduced={matches:false}; let settling=0,drag=null,taps=0;
     const hit=()=>null,pinDraggedNode=()=>{},reheat=()=>{};
     const fit=()=>stopMomentum(), performance={now:()=>100};
     const innerWidth=1000,innerHeight=800,W=1000,H=800;

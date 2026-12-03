@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import time
-from instance_config import HUD_PORT
+from instance_config import BRAIN_PORT, HUD_PORT
 
 root = Path(__file__).resolve().parent
 with socket.socket() as probe:
@@ -21,14 +21,14 @@ if not assistant_running:
                          stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                          creationflags=subprocess.CREATE_NO_WINDOW)
 with socket.socket() as probe:
-    running = probe.connect_ex(("127.0.0.1", 7781)) == 0
+    running = probe.connect_ex(("127.0.0.1", BRAIN_PORT)) == 0
 if not running:
     python = Path(sys.executable).with_name("pythonw.exe")
     subprocess.Popen([str(python), str(root / "brain.py")], cwd=root,
                      creationflags=subprocess.CREATE_NO_WINDOW)
     for _ in range(40):
         with socket.socket() as probe:
-            if probe.connect_ex(("127.0.0.1", 7781)) == 0:
+            if probe.connect_ex(("127.0.0.1", BRAIN_PORT)) == 0:
                 break
         time.sleep(.1)
 if "--no-browser" not in sys.argv:

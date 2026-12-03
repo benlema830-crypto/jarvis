@@ -91,6 +91,14 @@ class VaultTestCase(unittest.TestCase):
 
 
 class TasksTest(VaultTestCase):
+    def test_invalid_number_and_ambiguous_name_leave_tasks_open(self):
+        tasks.add("Pay invoice 7")
+        tasks.add("Review invoice")
+        self.assertIn("No open task", tasks.complete("7"))
+        self.assertIn("number", tasks.complete("invoice").lower())
+        self.assertEqual(len([r for r in tasks.items() if not r["done"]]), 2)
+        self.assertEqual(tasks.complete("Review invoice"), "Done: Review invoice")
+
     def test_add_list_complete_preserves_other_lines(self):
         path = Path(self.folder.name) / "Tasks.md"
         path.write_text("# Tasks\n\nMy own note line.\n- [x] Old thing\n", encoding="utf-8")

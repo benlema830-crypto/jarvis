@@ -35,10 +35,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 import phone_bridge
+from instance_config import BRAIN_PORT
 
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.getenv("JARVIS_DESK_PORT") or 7783)
-BRAIN_PORT = int(os.getenv("JARVIS_BRAIN_PORT") or 7781)
 PUBLIC_PORT = 8443  # what `tailscale serve --https=8443` listens on
 STORE = ROOT / "data" / "desk-token.dpapi"
 PAIR = ROOT / "data" / "desk-pair.json"

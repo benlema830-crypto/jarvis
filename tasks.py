@@ -56,11 +56,16 @@ def complete(which: str) -> str:
         if not open_rows:
             return "There are no open tasks."
         target = None
-        if which.isdigit() and 1 <= int(which) <= len(open_rows):
-            target = open_rows[int(which) - 1]
+        if which.isdecimal():
+            target = next((row for n, row in enumerate(open_rows, 1) if str(n) == which.lstrip("0")), None)
         else:
             texts = [m.group(4) for _, m in open_rows]
-            hit = next((t for t in texts if which.lower() in t.lower()), None) if which else None
+            exact = [t for t in texts if t.casefold() == which.casefold()]
+            matches = exact or [t for t in texts if which and which.casefold() in t.casefold()]
+            if len(matches) > 1:
+                return "Several open tasks match. Choose a task number:\n" + "\n".join(
+                    f"{n}. {t}" for n, t in enumerate(texts, 1) if t in matches)
+            hit = next(iter(matches), None)
             hit = hit or next(iter(difflib.get_close_matches(which, texts, n=1, cutoff=0.45)), None)
             target = next(((i, m) for i, m in open_rows if m.group(4) == hit), None)
         if not target:

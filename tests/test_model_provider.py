@@ -97,6 +97,18 @@ class ModelTest(unittest.TestCase):
         s.end();s.validating=True
         with self.assertRaises(mp.ProviderError):s.begin()
 
+    def test_failed_provider_switch_setup_releases_the_next_turn(self):
+        import jarvis
+        brain = jarvis.Brain.__new__(jarvis.Brain)
+        brain.selection = mp.Selection()
+        brain.config = {"provider": "codex", "model": "previous"}
+        brain._codex_brain = mock.Mock()
+        brain._codex_brain.close.side_effect = OSError("worker has already exited")
+        with mock.patch.object(brain, "_refresh_context"), self.assertRaises(OSError):
+            brain.ask("Hello", mock.Mock())
+        self.assertEqual(brain.selection.begin(), mp.DEFAULT)
+        brain.selection.end()
+
 
 class ModelEndpointTest(unittest.TestCase):
     def setUp(self):

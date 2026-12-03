@@ -30,12 +30,10 @@ import psutil
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from instance_config import HUD_PORT  # noqa: E402
+from instance_config import BRAIN_PORT, HUD_PORT, process_script  # noqa: E402
 
-BRAIN_PORT = 7781
 VOICESTUDIO_URL = ("127.0.0.1", 3900)
 VOICESTUDIO_DIR = Path(os.getenv("LOCALAPPDATA", "")) / "Programs" / "VoiceStudio"
-SCRIPTS = ("jarvis.py", "brain.py", "spotify_mcp.py")
 LOG = ROOT / "data" / "restart.log"
 
 
@@ -56,26 +54,16 @@ def port_open(port, host="127.0.0.1"):
         return probe.connect_ex((host, port)) == 0
 
 
-def is_jarvis_process(cmdline, root=ROOT):
-    """True for a python process running one of Jarvis's own scripts from this folder."""
-    if not cmdline or "python" not in Path(cmdline[0]).name.casefold():
-        return False
-    for arg in cmdline[1:]:
-        path = Path(arg)
-        if path.name.casefold() in SCRIPTS:
-            try:
-                return path.resolve().parent == root.resolve()
-            except OSError:
-                return False
-    return False
+def is_jarvis_process(cmdline, root=ROOT, cwd=None):
+    return process_script(cmdline, cwd, root) is not None
 
 
 def jarvis_processes():
     me = os.getpid()
     found = []
-    for proc in psutil.process_iter(["pid", "cmdline"]):
+    for proc in psutil.process_iter(["pid", "cmdline", "cwd"]):
         try:
-            if proc.pid != me and is_jarvis_process(proc.info["cmdline"]):
+            if proc.pid != me and is_jarvis_process(proc.info["cmdline"], cwd=proc.info["cwd"]):
                 found.append(proc)
         except (psutil.Error, OSError):
             pass
@@ -146,7 +134,7 @@ def _own_lineage():
         return pids
     for parent in parents:
         try:
-            if not is_jarvis_process(parent.cmdline()):
+            if not is_jarvis_process(parent.cmdline(), cwd=parent.cwd()):
                 pids.add(parent.pid)
         except (psutil.Error, OSError):
             pids.add(parent.pid)

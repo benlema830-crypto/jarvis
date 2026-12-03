@@ -11,11 +11,11 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from instance_config import BRAIN_PORT, HUD_PORT, PHONE_PORT, SCRIPTS, process_script
 
 ROOT = Path(__file__).resolve().parent
 LOG = ROOT / "data" / "brain-assistant.log"
-PORTS = {"HUD": 7778, "Brain page": 7781, "phone bridge": 7782, "VoiceStudio": 3900, "local model (Ollama)": 11435}
-SCRIPTS = ("jarvis.py", "brain.py", "spotify_mcp.py")
+PORTS = {"HUD": HUD_PORT, "Brain page": BRAIN_PORT, "phone bridge": PHONE_PORT, "VoiceStudio": 3900, "local model (Ollama)": 11435}
 PROBLEM = re.compile(r"traceback|error|failed|couldn't|could not|isn't running|not found|timed out|refused|exception",
                      re.I)
 NOISE = re.compile(r"ignored a voice|VoiceStudio generated|^JARVIS:|^You:", re.I)
@@ -42,16 +42,11 @@ def processes():
     """Jarvis's own processes (python running jarvis.py / brain.py / spotify_mcp.py from this folder)."""
     import psutil
     found = {name: [] for name in SCRIPTS}
-    for proc in psutil.process_iter(["pid", "cmdline", "create_time"]):
+    for proc in psutil.process_iter(["pid", "cmdline", "create_time", "cwd"]):
         try:
-            cmd = proc.info["cmdline"] or []
-            if not cmd or "python" not in Path(cmd[0]).name.casefold():
-                continue
-            for arg in cmd[1:]:
-                path = Path(arg)
-                if path.name.casefold() in SCRIPTS and path.resolve().parent == ROOT:
-                    found[path.name.casefold()].append(proc.info)
-                    break
+            name = process_script(proc.info["cmdline"], proc.info["cwd"], ROOT)
+            if name:
+                found[name].append(proc.info)
         except (psutil.Error, OSError):
             pass
     return found
@@ -79,7 +74,7 @@ def check_processes():
     else:
         lines.append("jarvis.py isn't running (this check ran outside Jarvis).")
     brain = procs["brain.py"]
-    lines.append(f"Brain page server: {'up' if brain and _port(7781) else 'DOWN'}"
+    lines.append(f"Brain page server: {'up' if brain and _port(BRAIN_PORT) else 'DOWN'}"
                  + (f" ({_copies(brain)} copies)" if _copies(brain) > 1 else ""))
     return lines
 

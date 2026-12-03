@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import threading
 import time
+from filelock import FileLock
 
 PATH = Path(__file__).resolve().parent / "data" / "preferences.json"
 _lock = threading.RLock()
@@ -19,10 +20,10 @@ def read():
 
 
 def update(**changes):
-    with _lock:
+    PATH.parent.mkdir(parents=True, exist_ok=True)
+    with _lock, FileLock(str(PATH) + ".lock", timeout=10):
         value = read()
         value.update(changes)
-        PATH.parent.mkdir(parents=True, exist_ok=True)
         temp = PATH.with_suffix(".tmp")
         temp.write_text(json.dumps(value, indent=2), encoding="utf-8")
         for attempt in range(20):

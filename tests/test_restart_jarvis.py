@@ -12,6 +12,24 @@ import restart_jarvis  # noqa: E402
 
 
 class IsJarvisProcess(unittest.TestCase):
+    def test_ignores_documents_passed_to_another_python_program(self):
+        for program in (["viewer.py"], ["-m", "pydoc"], ["-c", "print('ready')"]):
+            with self.subTest(program=program):
+                self.assertFalse(restart_jarvis.is_jarvis_process(
+                    [sys.executable, *program, str(ROOT / "jarvis.py")]))
+
+    def test_relative_script_uses_the_target_process_working_directory(self):
+        args = [sys.executable, "-u", "jarvis.py", "--no-window"]
+        def process(pid, cwd):
+            info = {"pid": pid, "cmdline": args, "cwd": str(cwd)}
+            proc = mock.Mock(pid=pid, info=info)
+            proc.cwd.return_value = str(cwd)
+            return proc
+        ours = process(101, ROOT)
+        unrelated = process(102, ROOT.parent / "unrelated")
+        with mock.patch.object(restart_jarvis.psutil, "process_iter", return_value=[ours, unrelated]):
+            self.assertEqual(restart_jarvis.jarvis_processes(), [ours])
+
     def test_matches_own_scripts_in_this_folder(self):
         py = r"C:\Python312\python.exe"
         for script in ("jarvis.py", "brain.py", "spotify_mcp.py"):

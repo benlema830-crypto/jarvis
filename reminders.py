@@ -19,8 +19,11 @@ _lock = threading.Lock()
 def _load() -> list[dict]:
     try:
         with open(PATH, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
+            items = json.load(f)
+            if not isinstance(items, list):
+                raise ValueError("Saved reminders must be a list.")
+            return items
+    except FileNotFoundError:
         return []
 
 
@@ -71,6 +74,10 @@ def parse_time(minutes_from_now: float = 0, at: str = "") -> float:
 
 
 def add(message: str, due: float, timer: bool = False) -> dict:
+    try:
+        datetime.datetime.fromtimestamp(due)
+    except (ValueError, OverflowError, OSError, TypeError):
+        raise ValueError("Choose a valid reminder date and time.") from None
     item = {"id": uuid.uuid4().hex[:6], "message": message.strip(), "due": due,
             "timer": timer, "created": time.time()}
     with _lock:
@@ -106,16 +113,24 @@ def start(on_due, stop: threading.Event | None = None) -> threading.Event:
     stop = stop or threading.Event()
 
     def loop():
+        delivered = []
         while not stop.is_set():
             try:
                 now = time.time()
                 with _lock:
                     items = _load()
-                    due = [r for r in items if r["due"] <= now]
-                    if due:
-                        _save([r for r in items if r["due"] > now])
+                    due = [r for r in items if r["due"] <= now and r not in delivered]
                 for r in due:
-                    on_due(r)
+                    try:
+                        on_due(r)
+                        delivered.append(r)
+                    except Exception as e:
+                        print(f"(reminder delivery: {e!r})", flush=True)
+                if delivered:
+                    # Merge acknowledgements with any additions or cancellations made during delivery.
+                    with _lock:
+                        _save([r for r in _load() if r not in delivered])
+                    delivered.clear()
             except Exception as e:  # a failed save must not stop every future reminder; retry next tick
                 print(f"(reminders: {e!r})", flush=True)
             stop.wait(1)

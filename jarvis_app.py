@@ -24,10 +24,11 @@ import sys
 import threading
 import time
 import urllib.request
+from instance_config import BRAIN_PORT
 
 ROOT = Path(__file__).resolve().parent
 PYTHONW = ROOT / '.venv' / 'Scripts' / 'pythonw.exe'
-PAGE = 'http://127.0.0.1:7781/'
+PAGE = f'http://127.0.0.1:{BRAIN_PORT}/'
 STATE = ROOT / 'data' / 'app-state.json'
 APP_ID = 'Jarvis.DesktopApp'
 HOTKEY = 'Ctrl+Alt+Space'
