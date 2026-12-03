@@ -30,12 +30,20 @@ nothing has run on real glasses yet. The last section lists what is proven and w
 Green on nothing: black is see-through on the glasses, so brightness is the only colour. What Jarvis says is at
 full brightness; your own words, the labels and the lines are dimmer.
 
+- Opening the app: a sweep of lines races across the whole display for about a second, a bright bar wipes over
+  it, the ring and the name arrive, and it clears (1.8 seconds in all). The app is already listening underneath,
+  so you can talk straight away. It plays when the app opens, not when the glasses are put on: an app can't start
+  itself. To switch it off, set `boot: true` to `false` in the page's `data`.
 - Top: a small ring, the name, what he is doing (Listening, Thinking, Looking) and the time at home.
-- The ring tells the state at a glance. A plain ring: idle. A dot in it: keep listening is waiting for "Jarvis".
-  The dot beats: listening. An arc turning: working. The whole ring beats: he is reading the answer out. Broken
-  into dashes: something went wrong.
-- Listening with nothing heard yet: a large ring in the middle with waves going out. It gives way to your words.
-- Working: a mark runs back and forth along the top line.
+- The small ring tells the state at a glance. A plain ring: idle. A dot in it: keep listening is waiting for
+  "Jarvis". The dot beats: listening. An arc turning: working. The whole ring beats, with bars moving beside the
+  name: he is reading the answer out. Broken into dashes: something went wrong.
+- The lines above and below the words have bright ends that turn in, so the two make a frame.
+- Listening with nothing heard yet: a large ring in the middle, rings inside rings each turning its own way, with
+  waves going out. It gives way to your words.
+- Working: the large ring sits under your words and spins fast (only when they are three lines or fewer), and a
+  mark runs back and forth along the top line.
+- An answer comes in line after line, and so does each page you turn to.
 - Taking a photo: the corners of a viewfinder.
 - Bottom: one mark per page of a long answer (the bright one is where you are), and what a tap or swipe does.
 
@@ -44,9 +52,21 @@ with every answer and feed), because Rokid's runtime gave UTC for the local time
 answer or feed.
 
 The look is all in `pages\index\index.ink` (the `<style>` block and `face()`). What Rokid's runtime 0.21.1 draws,
-tried in its preview: borders, round corners, see-through colours, glow on boxes (`box-shadow`), turning and
-scaling, `@keyframes`, `ink:if`, and `{{...}}` inside `class` and `style`. What it ignores: glow on letters
-(`text-shadow`), gradients, `text-transform`, letter spacing.
+tried in its preview:
+
+- It draws: borders (dashed too, and with see-through sides, which makes arcs), round corners, see-through
+  colours, glow on boxes (`box-shadow`), `rotate` and `scale`, `ink:if`, `{{...}}` inside `class` and `style`,
+  and `@keyframes` on `left`, `top`, `width`, `height`, `opacity` and `transform`, with delays and `both`.
+  Changing an element's class to one with a differently named animation starts it again.
+- It ignores: glow on letters (`text-shadow`), gradients, `text-transform`, letter spacing, `translateX`,
+  `scaleX`.
+- The trap: a piece that begins off the display, or with no size, or inside a box with `overflow: hidden` that
+  hides it, is never started at all. Anything that must come in from outside has to begin a few pixels inside
+  the edge with `opacity: 0`. That is why each line of the opening sweep has its own keyframes.
+
+To see a change move as the glasses' software draws it: `aix preview DIR --html-out page.html`, open the page in
+Chrome, and watch (or take pictures in real time with Playwright; headless Chrome's `--virtual-time-budget` gets
+the timing of this runtime's animations wrong).
 
 ## How it connects
 
@@ -176,14 +196,16 @@ tap/swipe, reopening, giving up, the quiet-minutes close, switching off), passes
 runs in the browser preview without errors (the preview has no microphone, so there it gives up and says
 "Tap to try again", as it should).
 
-The new look (added 2026-12-03): every screen (16, from the app's own logic run against stand-ins) was drawn in
-Rokid's runtime and looked at; the ring, the waves, the running mark, the viewfinder and the page marks all draw
-and move there. Passes `aix check` and `aix pack` (14 KB).
+The new look (added 2026-12-03): every screen (17, from the app's own logic run against stand-ins) was drawn in
+Rokid's runtime and looked at, and the opening sweep was photographed there every 120 ms from start to finish;
+the lines, the bar, the rings, the waves, the running mark, the bars, the viewfinder and the page marks all draw
+and move there. Passes `aix check` and `aix pack` (16 KB).
 
 Not proven until the glasses are here:
 
 - Whether the real display draws the new look as the preview does: the glow, the dim greens (they may be too
-  faint in daylight; the colours are at the top of the `<style>` block), and how smooth the moving parts are.
+  faint in daylight; the colours are at the top of the `<style>` block), and how smooth the moving parts are,
+  the opening sweep above all (about 20 pieces move at once for a second).
 - Whether the glasses keep one listening session open for minutes. Rokid's docs say listening must be started
   by a user action; keep listening is opened on opening the app or a tap and then kept open, never restarted
   by itself unless the glasses close it. If they close it often, it will keep asking for a tap. The same rule
