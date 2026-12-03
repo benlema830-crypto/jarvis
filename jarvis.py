@@ -310,6 +310,7 @@ def heard_as(command, text, woke, mode):
 class Brain:
     # The paid fallback (openai_api.py): used only while the ChatGPT plan is at its limit.
     _api_brain, _api_until, _api_told = None, 0.0, False
+    _offline = False  # the internet was down last turn, so the local model answered (see _run_offline)
 
     def __init__(self):
         self.selection = model_provider.SELECTION
@@ -599,7 +600,7 @@ class Brain:
         self._run_fresh(uncensored_brain, self.system, speak,
                         'The uncensored cloud model failed to answer. The cause is in my brain log.')
 
-    def _run_fresh(self, brain, system, speak, failed):
+    def _run_fresh(self, brain, system, speak, failed, model=None):
         """A brain that keeps nothing between turns: each reply starts from the recent conversation as text."""
         buf = SentenceBuffer()
         def delta(text):
@@ -607,7 +608,7 @@ class Brain:
                 speak(sentence)
         voice_health.api_state('requesting')
         try:
-            answer = brain.Conversation().ask(self.config['model'], system, self.messages,
+            answer = brain.Conversation().ask(model or self.config['model'], system, self.messages,
                                               TOOL_DEFS, self._tool, delta, self.cancel)
         except (InterruptedError, Interrupted):
             raise Interrupted() from None
@@ -623,6 +624,31 @@ class Brain:
         if rest := buf.flush():
             speak(rest)
         self.messages.append({'role': 'assistant', 'content': answer})
+
+    def _run_offline(self, speak):
+        """The internet is down, so the plan's brain can't be reached: the local model on this PC answers
+        instead, and says so once. On 2026-11-26 the Wi-Fi was gone all morning and every wake-up check was
+        answered with "My Claude brain broke", while this model sat unused on the same PC."""
+        import local_brain
+        names = local_brain.models()
+        if not names:
+            raise model_provider.ProviderError("The internet is down, sir, so I can't reach my brain, and the "
+                                               "local model on this PC isn't running either.")
+        if not self._offline:
+            self._offline = names[0]
+            print("(offline: the internet is unreachable, so the local model is answering)", flush=True)
+            hud.emit("event", text="Offline: the local model is answering until the internet returns")
+            speak("The internet is down, sir, so the small model on this PC is answering until it returns.")
+        self._run_fresh(local_brain, self._compose(recent=False), speak,
+                        "The internet is down, sir, and the local model on this PC failed to answer.",
+                        model=names[0])
+
+    def _back_online(self):
+        model, self._offline = self._offline, False
+        print("(online again: back on the usual brain)", flush=True)
+        hud.emit("event", text="Online again: back on my usual brain")
+        import local_brain  # hand the graphics memory back to the voice
+        threading.Thread(target=local_brain.release, args=(model,), daemon=True).start()
 
     def _run_api_fallback(self, speak):
         """The ChatGPT plan is at its limit: answer on the owner's OpenAI API key instead (their decision,
@@ -667,11 +693,17 @@ class Brain:
         import codex_brain
         if time.time() < self._api_until:  # the plan said it was at its limit a few minutes ago
             return self._run_api_fallback(speak)
+        if self._offline:
+            if not online():
+                return self._run_offline(speak)
+            self._back_online()
         if self._codex_brain is None:
             self._codex_brain = codex_brain.CodexBrain()
         buf = SentenceBuffer()
+        spoken = []
         def delta(text):
             for sentence in buf.feed(text):
+                spoken.append(sentence)
                 speak(sentence)
         voice_health.api_state('requesting')
         try:
@@ -682,6 +714,8 @@ class Brain:
         except codex_brain.LimitReached:
             return self._run_api_fallback(speak)
         except Exception:
+            if not spoken and not online():
+                return self._run_offline(speak)
             raise model_provider.ProviderError('Codex conversation failed. Check ChatGPT sign-in or usage limits; no API fallback was used.') from None
         voice_health.api_state('responded')
         if self.cancel.is_set():
@@ -697,6 +731,10 @@ class Brain:
         """Claude on the owner's Claude plan via Claude Code. If the plan's limit is reached he says so and
         stops; there is no paid fallback."""
         import claude_code_brain
+        if self._offline:  # still down: don't make the owner wait for Claude Code to give up again
+            if not online():
+                return self._run_offline(speak)
+            self._back_online()
         if self._claude_code_brain is None:
             self._claude_code_brain = claude_code_brain.ClaudeCodeBrain()
         buf = SentenceBuffer()
@@ -723,6 +761,8 @@ class Brain:
         except Exception as exc:
             import traceback  # the spoken message can't say what broke; the log has to
             print(f"(Claude Code turn failed: {exc!r})\n{traceback.format_exc()}", flush=True)
+            if not spoken and not online():
+                return self._run_offline(speak)
             # Only say "sign-in" when Claude Code said so (above). This used to blame the sign-in for every
             # failure, and on 2026-11-15 sent the owner looking for a login problem that didn't exist.
             raise model_provider.ProviderError('My Claude brain broke partway through that, sir. The cause is in '
@@ -1015,6 +1055,8 @@ def _safe(fn, *args):
     try:
         return fn(*args)
     except Exception as e:
+        # The kind of failure only: a requests error carries the address, and the calendar's is private.
+        print(f"(briefing: {getattr(fn, '__name__', 'a source')} unavailable: {type(e).__name__})", flush=True)
         return f"Unavailable ({type(e).__name__})."
 
 
@@ -1076,11 +1118,27 @@ def saved_provider() -> str:
     return saved.get("provider", "") if isinstance(saved, dict) else ""
 
 
+def _brain_host() -> str:
+    return {"codex": "chatgpt.com", "uncensored": "api.abliteration.ai"}.get(saved_provider(), "api.anthropic.com")
+
+
+def online() -> bool:
+    """False only when neither the brain's own service nor a well-known address answers: the PC has no
+    internet. A brain that is merely having a bad day leaves this True, so its own error is still reported."""
+    for host in (_brain_host(), "1.1.1.1"):
+        try:
+            socket.create_connection((host, 443), timeout=2).close()
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def wait_for_network(max_seconds: int = 45):
     """At login the network can take a few seconds to come up."""
     if saved_provider() == "local":
         return  # the local brain needs no network
-    host = {"codex": "chatgpt.com", "uncensored": "api.abliteration.ai"}.get(saved_provider(), "api.anthropic.com")
+    host = _brain_host()
     deadline = time.time() + max_seconds
     while time.time() < deadline:
         try:
@@ -1585,6 +1643,18 @@ def main():
         except Exception as e:
             print(f"(Couldn't make the speaker the default output: {e})", flush=True)
         return True
+
+    def speaker_watch():
+        """Put the voice back on the chosen speaker when it connects after startup or after sleep."""
+        import bluetooth_audio
+        while True:
+            time.sleep(20)
+            try:
+                if voice.wanted_output:
+                    voice.reclaim_output(bluetooth_audio.connected)
+            except Exception as e:
+                print(f"(Couldn't return to the chosen speaker: {e!r})", flush=True)
+    threading.Thread(target=speaker_watch, daemon=True, name="speaker-watch").start()
     import room_camera
     if morning_wakeup.start(hud.commands.put, gather_greeting_context, lambda: turns.last_user,
                             speaker_ready=bedroom_speaker_ready,

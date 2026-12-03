@@ -346,7 +346,21 @@ class Bridge:
 
     def late_reply(self, answer: str):
         """An answer after the phone gave up waiting: kept for the app (GET /inbox) and sent as an alert."""
-        number = self.to_feed("jarvis", answer, late=True)
+        self._alert(self.to_feed("jarvis", answer, late=True), answer)
+
+    def undelivered(self, answer: str, source: str):
+        """The phone hung up before the answer reached it (it locked, or left Wi-Fi mid-request). The answer
+        used to be lost, with a traceback in the log; on 2026-11-27 the owner asked the same thing again two
+        minutes later. Now it goes to the phone as an alert, and into the app's feed if it isn't there yet."""
+        if answer.startswith("Still working on that"):
+            return  # the real answer follows through late_reply
+        print("(Phone: it hung up before the answer arrived, so the answer went out as an alert)", flush=True)
+        if source == "app":
+            self.late_reply(answer)
+        else:  # ask() already put it in the feed
+            self._alert(self.inbox_id, answer)
+
+    def _alert(self, number: int, answer: str):
         import phone_push
         if phone_push.ready():
             threading.Thread(target=phone_push.send, args=(self.name() or "Jarvis", str(answer)),
@@ -451,8 +465,13 @@ def make_handler(bridge: Bridge):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.end_headers()
+                self.wfile.write(data)
+            except ConnectionError:  # the phone went away before the answer did
+                self.close_connection = True
+                return False
+            return True
 
         def do_GET(self):
             route = self.path.split("?")[0]
@@ -661,8 +680,11 @@ def make_handler(bridge: Bridge):
             if spoken and not wav:  # "still working", "busy" and the like: still answer out loud
                 wav = self.audio(answer)
             if spoken and wav:
-                return self.reply(200, wav, "audio/wav", {"X-Jarvis-Reply": quote(answer[:2000])})
-            self.reply(200, {"reply": answer})
+                arrived = self.reply(200, wav, "audio/wav", {"X-Jarvis-Reply": quote(answer[:2000])})
+            else:
+                arrived = self.reply(200, {"reply": answer})
+            if not arrived:
+                bridge.undelivered(answer, source)
 
     return Handler
 

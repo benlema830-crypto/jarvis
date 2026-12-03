@@ -3,6 +3,7 @@
 import datetime
 import functools
 import os
+import time
 from urllib.parse import urlsplit
 
 import icalendar
@@ -37,10 +38,23 @@ def calendar_urls() -> list[str]:
     return ["https://" + u[len("webcal://"):] if u.lower().startswith("webcal://") else u for u in urls]
 
 
+def _get(url, tries=2, pause=2.0, **kwargs):
+    """requests.get that tries once more after a short pause. The 6:40 briefing runs seconds after the PC wakes,
+    and a single attempt lost the forecast on 2026-11-24 and 11-27; the calendar feed dropped single requests
+    about seventy times in three weeks."""
+    for attempt in range(tries):
+        try:
+            return requests.get(url, **kwargs)
+        except requests.RequestException:
+            if attempt == tries - 1:
+                raise
+            time.sleep(pause)
+
+
 def fetch_calendar(url):
     """Read a bounded calendar feed. Never include its private URL in errors."""
     try:
-        with requests.get(url, timeout=(5, 10), stream=True) as response:
+        with _get(url, timeout=(5, 10), stream=True) as response:
             response.raise_for_status()
             content = bytearray()
             for chunk in response.iter_content(65536):
@@ -124,7 +138,7 @@ def starting_soon(minutes: int = 15) -> list[tuple[datetime.datetime, str]]:
 
 @functools.lru_cache(maxsize=1)
 def _location() -> dict:
-    return requests.get("https://ipinfo.io/json", timeout=5).json()
+    return _get("https://ipinfo.io/json", timeout=5).json()
 
 
 def _describe(code: int) -> str:
@@ -156,7 +170,7 @@ def weather() -> str:
     fahrenheit = loc.get("country") in ("US", "LR", "MM")
     unit = "F" if fahrenheit else "C"
     speed = "mph" if fahrenheit else "km/h"
-    data = requests.get(
+    data = _get(
         "https://api.open-meteo.com/v1/forecast",
         params={
             "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 2,

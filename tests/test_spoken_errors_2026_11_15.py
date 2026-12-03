@@ -68,7 +68,8 @@ class HonestCauseTest(unittest.TestCase):
         brain.config, brain.system, brain.messages = {"provider": "claude_code", "model": "m"}, "", []
         brain.cancel, brain._tool = threading.Event(), None
         brain._claude_code_brain = mock.Mock(ask=mock.Mock(side_effect=error))
-        with self.assertRaises(model_provider.ProviderError) as caught, mock.patch("builtins.print"):
+        with self.assertRaises(model_provider.ProviderError) as caught, mock.patch("builtins.print"), \
+                mock.patch.object(jarvis, "online", return_value=True):
             brain._run_claude_code(lambda s: None)
         return str(caught.exception)
 

@@ -950,7 +950,16 @@ def audio_output(action: str, device: str = "") -> str:
     devices = output_devices()
     numbered = "\n".join(f"{n}. {name}" for n, (_, name) in enumerate(devices, 1))
     if action == "list":
-        return f"Audio outputs:\n{numbered}\nCurrently using: {VOICE.output or 'the Windows default output'}"
+        using = VOICE.output
+        if not using:  # "the default" alone left him unable to say which speaker that was (2026-11-22)
+            try:
+                using = f"the Windows default output, which is {_speaker_volume()[1]} right now"
+            except Exception:
+                using = "the Windows default output"
+            away = getattr(VOICE, "wanted_output", "")
+            if away:
+                using += f". The chosen speaker, {away}, isn't connected; you'll switch back to it when it is"
+        return f"Audio outputs:\n{numbered}\nCurrently using: {using}"
     if action == "test":
         VOICE.wait()  # don't talk over the test
         VOICE.test_outputs()
@@ -959,6 +968,7 @@ def audio_output(action: str, device: str = "") -> str:
         if device.strip().isdigit() and 1 <= int(device) <= len(devices):
             device = devices[int(device) - 1][1]
         now = VOICE.set_output(device)
+        VOICE.wanted_output = ""  # this choice replaces any speaker being waited for
         set_env("JARVIS_OUTPUT_DEVICE", VOICE.output)
         return f"Now speaking through {now}."
     return "Action must be 'list', 'test' or 'use'."

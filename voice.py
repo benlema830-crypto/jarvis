@@ -352,6 +352,7 @@ def _alarm(rounds: int = 4) -> np.ndarray:
 
 class Voice:
     language = ""   # the reply language's code; "" is English (set in __init__ and by the reply_language tool)
+    wanted_output = ""  # the owner's chosen speaker while it is not connected (reclaim_output)
 
     def __init__(self, voice: str = "bm_george", speed: float = 1.0, engine: str = "kokoro"):
         engine, _, profile = engine.partition(":")  # "voicestudio:<profile id>" picks a VoiceStudio voice
@@ -387,9 +388,11 @@ class Voice:
         self._chime = _chime()
         self.output = os.getenv("JARVIS_OUTPUT_DEVICE", "").strip()
         device = find_output(self.output)
+        self.wanted_output = ""  # the owner's chosen speaker while it is away; see reclaim_output
         if self.output and device is None:
-            print(f"(Speaker '{self.output}' not found - using the Windows default output)", flush=True)
-            self.output = ""
+            print(f"(Speaker '{self.output}' not found - using the Windows default output until it connects)",
+                  flush=True)
+            self.wanted_output, self.output = self.output, ""
         self._player = _Player(RATE, device)
         self._player_lock = threading.Lock()  # held while swapping devices, so no chunk lands on a closed player
         threading.Thread(target=self._synth_worker, daemon=True).start()
@@ -495,6 +498,22 @@ class Voice:
                 new.play(samples, on_done)
         self.output = dict(output_devices()).get(device, "") if device is not None else ""
         return self.output or "the Windows default output"
+
+    def reclaim_output(self, connected) -> bool:
+        """Go back to the owner's chosen speaker once it has connected. It used to be forgotten for the whole
+        run when it was off at startup (Bluetooth drops in sleep), and on 2026-11-26 the owner had to ask to be
+        put back on it. `connected(name)` is a cheap check; re-reading the device list is not, so that happens
+        only once the speaker is known to be there, and never in the middle of a sentence."""
+        name = self.wanted_output
+        if not name or not self._idle.is_set() or not connected(name):
+            return False
+        try:
+            now = self.set_output(name)
+        except ValueError:
+            return False  # Windows has it, the audio library doesn't yet: try again next time
+        self.wanted_output = ""
+        print(f"(Speaker connected: speaking through {now} again)", flush=True)
+        return True
 
     def refresh_outputs(self):
         """Re-read the device list, so a Bluetooth speaker that connected after startup can be found.
@@ -792,6 +811,8 @@ class Voice:
         self.stop()
         wanted = getattr(self, 'output', '')
         device = find_output(wanted)
+        if wanted and device is None:  # the chosen speaker dropped: say where the voice really is, and come back
+            self.wanted_output, self.output = wanted, ""
         new = _Player(RATE, device)
         with self._player_lock:
             old, self._player = self._player, new

@@ -234,7 +234,9 @@ class ClaudeCodeBrain:
                         raise LimitReached(message.result or "Claude plan usage limit reached.")
                     if re.search(r"/login|not logged in|log in again|invalid api key|authentication", text):
                         raise SignedOut(message.result)
-                    raise RuntimeError(f"Claude Code could not complete the turn ({message.subtype}).")
+                    # Its own words go in the log: the subtype alone read "(success)" when the internet was down.
+                    raise RuntimeError(f"Claude Code could not complete the turn ({message.subtype}): "
+                                       f"{(message.result or 'no reason given')[:300]}")
         if interrupted:
             raise InterruptedError()
         return "".join(answer)
