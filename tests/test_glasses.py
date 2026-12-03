@@ -1,4 +1,5 @@
 """The Rokid glasses: their routes on the phone bridge, the pages, the photo and the marker. Fake requests only."""
+import datetime
 import http.client
 import io
 import json
@@ -229,6 +230,10 @@ class GlassesRouteTest(unittest.TestCase):
         with mock.patch.object(glasses.preferences, "read", side_effect=lambda: dict(prefs)),                 mock.patch.object(glasses.preferences, "update", side_effect=lambda **change: prefs.update(change)):
             body = self.request("POST", "/glasses", {"text": "what time is it"})[1]
             self.assertEqual(body["wake"], {"on": False, "minutes": 10, "names": ["jarvis"]})
+            # and the PC's time zone, for the clock on the glasses
+            ahead = datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60
+            self.assertEqual(body["utc_minutes"], ahead)
+            self.assertEqual(self.request("GET", "/glasses/feed")[1]["utc_minutes"], ahead)
             prefs["glasses_voice"] = "phone"  # FRIDAY answers on the glasses: her name wakes them too
             self.assertEqual(glasses.wake("Friday")["names"], ["jarvis", "friday"])
             del prefs["glasses_voice"]

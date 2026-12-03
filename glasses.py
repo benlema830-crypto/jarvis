@@ -129,6 +129,13 @@ def spoken(text: str) -> str:
     return (cut[:end + 1] if end > SAY_LIMIT // 2 else cut.rsplit(" ", 1)[0]) + " The rest is on the display."
 
 
+def utc_minutes() -> int:
+    """How many minutes this PC's clock is ahead of UTC (behind: negative). The glasses' own clock can't be
+    trusted to know the time zone (Rokid's runtime gave UTC, 2026-12-03), so the app's clock is worked out from
+    this."""
+    return int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60)
+
+
 def builtin_voice() -> str:
     """Which of the glasses' own voices reads an answer when the phone persona's voice can't be played. Their
     default is a Mandarin one, so an English one is always named."""

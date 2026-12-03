@@ -100,6 +100,10 @@ const shown = (view) => Array.from({ length: 8 }, (_, i) => view.data['l' + i]).
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 const tap = (view) => { view.pressed = {}; view.onKeyDown({ code: 'Enter' }); };
 const swipe = (view, code = 'ArrowDown') => { view.pressed = {}; view.onKeyDown({ code }); };
+// How the screen is dressed: the word beside the name, the ring, the words' weight, the large ring, the
+// viewfinder, the running mark; and the page marks that show.
+const look = (view) => ['state', 'ring', 'text', 'big', 'frame', 'scan'].map((name) => view.data[name]);
+const marks = (view) => Array.from({ length: 8 }, (_, i) => view.data['p' + i]).filter((mark) => mark !== 'pip-none');
 const answer = (text, extra = {}) => ({ body: { reply: text, pages: [[text]], say: text, tts: 'English_radiant_girl', last: 4, ...extra } });
 
 // ---- every name the page shows is one the app sets, and the tap handler exists
@@ -110,8 +114,10 @@ assert.equal(typeof page[markup.match(/bindtap="(\w+)"/)[1]], 'function');
 routes = { 'POST /glasses': answer('The fan is on.') };
 let view = open({});
 assert.equal(view.data.status, 'Listening');
+assert.deepEqual(look(view), ['Listening', 'live', 'draft', true, false, false], 'the large ring until something is heard');
 made.recognisers[0].hear('is the', false);
 assert.deepEqual(shown(view), ['is the']);
+assert.equal(view.data.big, false, 'words take the place of the large ring');
 made.recognisers[0].hear('is the fan', true);
 made.recognisers[0].end();                    // the recogniser stops at the pause
 assert.equal(made.recognisers.length, 2, 'it keeps listening in case they only paused');
@@ -122,6 +128,12 @@ await settle();
 assert.equal(JSON.parse(made.calls[0].options.body).text, 'is the fan on right now');
 assert.deepEqual(shown(view), ['The fan is on.']);
 assert.equal(view.data.hint, 'Tap to talk');
+assert.deepEqual(look(view), ['', 'talk', 'said', false, false, false], 'the ring beats while the answer is read out');
+assert.deepEqual(marks(view), [], 'one page: no page marks');
+assert.equal(view.data.clock, '', 'no time until the PC has said its time zone');
+view.news({ items: [], last: 4, utc_minutes: -360 });
+assert.equal(view.data.clock, new Date(Date.now() - 360 * 60000).toISOString().slice(11, 16)
+  .replace(/^(\d\d):(\d\d)$/, (_, h, m) => ((h % 12) || 12) + ':' + m + (h < 12 ? ' AM' : ' PM')), 'the time at home');
 assert.deepEqual(made.spoken.at(-1), ['The fan is on.', 'English_radiant_girl', 'immediate'], 'no voice file: the built-in voice, in English');
 view.onHide();
 
@@ -136,6 +148,7 @@ routes = {
 };
 view = open({ prompt: 'what does this say' });
 assert.equal(view.mode, 'waiting', 'a request that came with the opening words is sent without listening');
+assert.deepEqual(look(view), ['Thinking', 'spin', 'draft', false, false, true], 'working: the ring turns, a mark runs');
 await settle();
 assert.deepEqual(made.photos, [{ quality: 'normal', mode: 'telephoto', enableSystemPreview: true }]);
 const sent = made.calls.find((call) => call.route === '/glasses/photo').options;
@@ -144,10 +157,13 @@ assert.equal(sent.headers['Content-Type'], 'image/webp');
 assert.equal(new Uint8Array(sent.body).length, 3);
 assert.deepEqual(shown(view), ['Page one']);
 assert.equal(view.data.hint, '1/2  swipe for more');
+assert.deepEqual(marks(view), ['pip pip-on', 'pip'], 'a mark for each page, the first one lit');
 assert.deepEqual([made.players.at(-1).hint, made.players.at(-1).state], ['ogg', 'playing']);
 swipe(view);
 assert.deepEqual(shown(view), ['Page two']);
+assert.deepEqual(marks(view), ['pip', 'pip pip-on']);
 assert.notEqual(made.players.at(-1).state, 'playing', 'turning the page stops the voice');
+assert.equal(view.data.ring, 'idle', 'and the ring stands still');
 swipe(view);
 assert.deepEqual(shown(view), ['Page two'], 'no page after the last');
 swipe(view, 'ArrowUp');
@@ -195,6 +211,7 @@ view.send('hi');
 await settle();
 assert.match(shown(view).join(' '), /Can't reach Jarvis/);
 assert.equal(view.data.hint, 'Tap to try again');
+assert.deepEqual(look(view), ['', 'err', 'said', false, false, false], 'a problem: the broken ring, the words bright');
 routes['POST /glasses/photo'] = { status: 400, body: { reply: "Jarvis couldn't read that picture." } };
 
 // 7. While it is open: a late answer shows by itself, and a yes/no question is shown once.
@@ -241,6 +258,7 @@ let ear = made.recognisers.at(-1);
 assert.equal(ear.continuous, true, 'one session that stays open');
 assert.equal(ear.state, 'on');
 assert.equal(view.data.hint, 'Say "Jarvis", or tap');
+assert.equal(view.data.ring, 'armed', 'the ring shows it is waiting for the name');
 let sessions = made.recognisers.length;
 ear.hear('so anyway I told him', true);
 assert.equal(view.mode, 'idle', 'talk without the name is ignored');
@@ -277,6 +295,7 @@ assert.equal(made.recognisers.length, sessions + 1);
 for (let i = 0; i < 4; i += 1) made.recognisers.at(-1).end();
 assert.equal(view.ear.running, false);
 assert.equal(view.data.hint, 'Tap to talk');
+assert.equal(view.data.ring, 'idle');
 tap(view);
 assert.deepEqual([view.ear.running, view.ear.state, view.mode], [true, 'hearing', 'listening'], 'a tap opens it again');
 for (let i = 0; i < 4; i += 1) made.recognisers.at(-1).end();   // and it fails in the middle of a request

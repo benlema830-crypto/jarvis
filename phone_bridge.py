@@ -407,7 +407,8 @@ class Bridge:
         import glasses
         cols, rows = glasses.layout()
         out = {"reply": answer, "pages": glasses.pages(answer, cols, rows), "say": glasses.spoken(answer),
-               "tts": glasses.builtin_voice(), "last": self.inbox_id, "wake": glasses.wake(self.name() or "")}
+               "tts": glasses.builtin_voice(), "last": self.inbox_id, "wake": glasses.wake(self.name() or ""),
+               "utc_minutes": glasses.utc_minutes()}
         speak = (self.speak_jarvis or self.speak) if glasses.as_jarvis() else self.speak
         if voice and out["say"] and speak and glasses.own_voice():
             key = secrets.token_urlsafe(9)
@@ -441,7 +442,7 @@ class Bridge:
             last = self.inbox_id
             late = [dict(i) for i in self.inbox if i.get("late") and i["id"] > after] if after >= 0 else []
         out = {"last": last, "items": [{"id": i["id"], **self.for_glasses(i["text"])} for i in late[-3:]],
-               "wake": glasses.wake(self.name() or "")}
+               "wake": glasses.wake(self.name() or ""), "utc_minutes": glasses.utc_minutes()}
         question = self.pending()["question"]
         if question:
             out["question"] = self.for_glasses(f"Jarvis needs your OK. {question}\nTap, then say yes or no.",

@@ -25,6 +25,29 @@ nothing has run on real glasses yet. The last section lists what is proven and w
   "Hi Rokid, open Jarvis". Rokid offers no way to change the "Hi Rokid" wake word on this model (looked into
   2026-12-03), and changing it ourselves would mean rooting the glasses.
 
+## What it looks like (2026-12-03)
+
+Green on nothing: black is see-through on the glasses, so brightness is the only colour. What Jarvis says is at
+full brightness; your own words, the labels and the lines are dimmer.
+
+- Top: a small ring, the name, what he is doing (Listening, Thinking, Looking) and the time at home.
+- The ring tells the state at a glance. A plain ring: idle. A dot in it: keep listening is waiting for "Jarvis".
+  The dot beats: listening. An arc turning: working. The whole ring beats: he is reading the answer out. Broken
+  into dashes: something went wrong.
+- Listening with nothing heard yet: a large ring in the middle with waves going out. It gives way to your words.
+- Working: a mark runs back and forth along the top line.
+- Taking a photo: the corners of a viewfinder.
+- Bottom: one mark per page of a long answer (the bright one is where you are), and what a tap or swipe does.
+
+Nothing moves while the app only waits, to spare the battery. The time comes from the PC (it sends its time zone
+with every answer and feed), because Rokid's runtime gave UTC for the local time; no time shows until the first
+answer or feed.
+
+The look is all in `pages\index\index.ink` (the `<style>` block and `face()`). What Rokid's runtime 0.21.1 draws,
+tried in its preview: borders, round corners, see-through colours, glow on boxes (`box-shadow`), turning and
+scaling, `@keyframes`, `ink:if`, and `{{...}}` inside `class` and `style`. What it ignores: glow on letters
+(`text-shadow`), gradients, `text-transform`, letter spacing.
+
 ## How it connects
 
     glasses --Bluetooth--> Hi Rokid app on the iPhone --Tailscale--> this PC (phone bridge, port 7782)
@@ -99,6 +122,7 @@ Which words ask for a photo is the list `_PHOTO` in `glasses.py`.
 | It answers in silence | Set `glasses_voice` to `glasses`. If that speaks, the PC-made voice file isn't playing. |
 | It speaks in a woman's voice, not Jarvis's | VoiceStudio couldn't make the speech, so the glasses fell back to their built-in voice. Check VoiceStudio is running (Jarvis reopens it); the next answer tries again. |
 | Text runs off the edge or is too small | Change `glasses_cols`; the font size is in `pages\index\index.ink`. |
+| The clock is wrong or missing | It follows the PC's clock and time zone, and shows only after the first answer or feed. |
 | It sends before you finish talking | Raise `PAUSE_MS` in `lib\listen.js` (and `lib\ear.js`) and build again. |
 | Keep listening is on but the hint says "Tap to talk" | It closed: quiet minutes passed, or the glasses closed the microphone and wouldn't let it open again by itself. Tap. |
 | Keep listening wakes up when nobody said Jarvis | The names are in `glasses.wake()`; misheard words show on the display while it listens. |
@@ -152,8 +176,14 @@ tap/swipe, reopening, giving up, the quiet-minutes close, switching off), passes
 runs in the browser preview without errors (the preview has no microphone, so there it gives up and says
 "Tap to try again", as it should).
 
+The new look (added 2026-12-03): every screen (16, from the app's own logic run against stand-ins) was drawn in
+Rokid's runtime and looked at; the ring, the waves, the running mark, the viewfinder and the page marks all draw
+and move there. Passes `aix check` and `aix pack` (14 KB).
+
 Not proven until the glasses are here:
 
+- Whether the real display draws the new look as the preview does: the glow, the dim greens (they may be too
+  faint in daylight; the colours are at the top of the `<style>` block), and how smooth the moving parts are.
 - Whether the glasses keep one listening session open for minutes. Rokid's docs say listening must be started
   by a user action; keep listening is opened on opening the app or a tap and then kept open, never restarted
   by itself unless the glasses close it. If they close it often, it will keep asking for a tap. The same rule
