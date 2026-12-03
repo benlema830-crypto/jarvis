@@ -10,8 +10,7 @@ class TerminalRoutingTest(unittest.TestCase):
         self.prefs = {}
         for patcher in (mock.patch('preferences.read', side_effect=lambda: dict(self.prefs)),
                         mock.patch.object(tools.SESSIONS, 'open', return_value='ready'),
-                        mock.patch.object(tools.SESSIONS, 'start', return_value='Jarvis Tasks started.'),
-                        mock.patch.object(tools.TERMINAL, 'start', return_value='Started.')):
+                        mock.patch.object(tools.SESSIONS, 'start', return_value='Jarvis Tasks started.')):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.running = mock.patch.object(type(tools.SESSIONS), 'running', new_callable=mock.PropertyMock, return_value=False)
@@ -26,29 +25,25 @@ class TerminalRoutingTest(unittest.TestCase):
         self.assertIn('started', self.run_task())
         tools.SESSIONS.open.assert_called_with(name='Jarvis Tasks', project='Jarvis')
         tools.SESSIONS.start.assert_called_with('tidy Downloads', name='Jarvis Tasks', mode='work', model='', effort='', fresh=True)
-        tools.TERMINAL.start.assert_not_called()
 
     def test_old_settings_no_longer_decide_the_model(self):
         for prefs in ({'subscription_only': True}, {'subscription_only': False, 'terminal_provider': 'claude'}):
             self.prefs = prefs
             self.run_task()
             tools.SESSIONS.start.assert_called_with('tidy Downloads', name='Jarvis Tasks', mode='work', model='', effort='', fresh=True)
-        tools.TERMINAL.start.assert_not_called()
 
     def test_jarvis_choice_of_model_and_effort_is_passed_on(self):
         from types import SimpleNamespace
         tools.run_tool(SimpleNamespace(name='terminal_task', id='t', input={'task': 'rename a file', 'model': 'haiku', 'effort': 'low'}))
         tools.SESSIONS.start.assert_called_with('rename a file', name='Jarvis Tasks', mode='work', model='haiku', effort='low', fresh=True)
-        with mock.patch.object(type(tools.TERMINAL), 'running', new_callable=mock.PropertyMock, return_value=False):
-            tools.run_tool(SimpleNamespace(name='send_agent_task', id='t', input={'task': 'big refactor', 'name': 'Giant Builder', 'mode': 'work', 'model': 'opus', 'effort': 'high'}))
+        tools.run_tool(SimpleNamespace(name='send_agent_task', id='t', input={'task': 'big refactor', 'name': 'Giant Builder', 'mode': 'work', 'model': 'opus', 'effort': 'high'}))
         tools.SESSIONS.start.assert_called_with('big refactor', 'Giant Builder', 'work', model='opus', effort='high')
 
     def test_status_and_stop_follow_the_codex_task(self):
         self.prefs = {'subscription_only': False}
         with mock.patch.dict(tools.SESSIONS.workers, {'jarvis tasks': object()}), \
                 mock.patch.object(tools.SESSIONS, 'status', return_value='Jarvis Tasks: running') as status, \
-                mock.patch.object(tools.SESSIONS, 'cancel') as cancel, \
-                mock.patch.object(type(tools.TERMINAL), 'running', new_callable=mock.PropertyMock, return_value=False):
+                mock.patch.object(tools.SESSIONS, 'cancel') as cancel:
             self.assertIn('running', tools.terminal_status.call({}))
             status.assert_called_with('Jarvis Tasks')
             self.assertEqual(tools.stop_terminal_task.call({}), 'Stopping.')
@@ -56,8 +51,7 @@ class TerminalRoutingTest(unittest.TestCase):
 
     def test_stopping_the_terminal_task_leaves_project_agents_alone(self):
         with mock.patch.dict(tools.SESSIONS.workers, {'giant builder': object()}), \
-                mock.patch.object(tools.SESSIONS, 'cancel') as cancel, \
-                mock.patch.object(type(tools.TERMINAL), 'running', new_callable=mock.PropertyMock, return_value=False):
+                mock.patch.object(tools.SESSIONS, 'cancel') as cancel:
             self.assertIn('No terminal task', tools.stop_terminal_task.call({}))
             cancel.assert_not_called()
 
@@ -71,8 +65,7 @@ class TerminalRoutingTest(unittest.TestCase):
     def test_sending_a_task_to_a_running_session_delivers_it_as_a_message(self):
         from types import SimpleNamespace
         with mock.patch.dict(tools.SESSIONS.workers, {'giant builder': object()}), \
-                mock.patch.object(tools.SESSIONS, 'message', return_value='Delivered') as message, \
-                mock.patch.object(type(tools.TERMINAL), 'running', new_callable=mock.PropertyMock, return_value=False):
+                mock.patch.object(tools.SESSIONS, 'message', return_value='Delivered') as message:
             result = tools.run_tool(SimpleNamespace(name='send_agent_task', id='t', input={'task': 'also this', 'name': 'Giant Builder', 'mode': 'work'}))
         self.assertEqual(result['content'], 'Delivered')
         message.assert_called_once_with('also this', 'Giant Builder')

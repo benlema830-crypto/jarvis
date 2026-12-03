@@ -59,15 +59,13 @@ class CodexTests(unittest.TestCase):
         self.assertEqual(brain.conn.send.call_args.args[0]['result'], {'decision': 'decline'})
         brain.close()
 
-    def test_qwen_render_never_uses_network_voice(self):
+    def test_qwen_renders_with_the_local_clone(self):
         import voice
         import numpy as np
         v = voice.Voice.__new__(voice.Voice)
         v.local = Mock()
         v.local.render.return_value = np.ones(100, dtype=np.float32)
-        v.eleven = Mock()
         self.assertEqual(len(list(v._render('Hello.'))), 1)
-        v.eleven.stream.assert_not_called()
         self.assertEqual(v.engine, 'qwen')
 
     def test_stop_discards_speech_without_unloading_qwen(self):

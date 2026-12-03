@@ -129,7 +129,7 @@ class SleepHonestyTest(unittest.TestCase):
 
     def test_running_work_survives_a_source_that_fails(self):
         sessions = {"sessions": [{"name": "Frontier", "status": "running"}, {"name": "Old", "status": "done"}]}
-        with mock.patch.object(tools.TERMINAL.__class__, "running", new_callable=mock.PropertyMock, side_effect=OSError), \
+        with mock.patch.object(tools.AGENT.__class__, "running", new_callable=mock.PropertyMock, side_effect=OSError), \
                 mock.patch.object(tools.SESSIONS, "snapshot", return_value=sessions):
             found = tools.running_work()
         self.assertIn("the Frontier agent", found)

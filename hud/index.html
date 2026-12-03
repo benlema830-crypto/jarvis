@@ -801,7 +801,7 @@ async function pollStatus() {
     $("power").textContent = s.battery ? `${Math.round(s.battery.percent)}%${s.battery.plugged ? " ⚡" : ""}` : "AC";
     $("up").textContent = rate(s.net_up); $("down").textContent = rate(s.net_down);
     if (s.info) {
-      $("voiceEngine").textContent = { elevenlabs: "ELEVENLABS", kokoro: "KOKORO" }[s.info.voice] || "--";
+      $("voiceEngine").textContent = { voicestudio: "VOICESTUDIO", qwen: "QWEN", kokoro: "KOKORO" }[s.info.voice] || "--";
       $("ears").textContent = s.info.ears || "--";
     }
     cpuHist.push(s.cpu); if (cpuHist.length > 60) cpuHist.shift();

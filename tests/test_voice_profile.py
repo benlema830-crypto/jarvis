@@ -20,24 +20,10 @@ class CustomVoiceTest(unittest.TestCase):
             self.assertEqual(result.dtype, np.float32)
             self.assertEqual(float(result.mean()), 1)
 
-    def test_local_copy_refuses_elevenlabs_even_with_key(self):
-        instance = voice.Voice.__new__(voice.Voice)
-        instance.eleven = None
-        with mock.patch.object(voice, "KOKORO_ONLY", True), \
-             mock.patch.dict(os.environ, {"ELEVENLABS_API_KEY": "test"}), \
-             mock.patch.object(voice, "ElevenLabsEngine") as engine:
-            self.assertEqual(instance.switch_engine("elevenlabs"), "kokoro")
-            engine.assert_not_called()
-
-    def test_original_still_allows_elevenlabs(self):
-        instance = voice.Voice.__new__(voice.Voice)
-        instance.eleven = None
-        instance.speed = 1.0
-        with mock.patch.object(voice, "KOKORO_ONLY", False), \
-             mock.patch.dict(os.environ, {"ELEVENLABS_API_KEY": "test"}), \
-             mock.patch.object(voice, "ElevenLabsEngine") as engine:
-            self.assertEqual(instance.switch_engine("elevenlabs"), "elevenlabs")
-            engine.assert_called_once()
+    def test_elevenlabs_is_no_longer_an_engine(self):
+        self.assertNotIn("elevenlabs", voice.ENGINES)
+        with self.assertRaises(ValueError):
+            voice.Voice.__new__(voice.Voice).switch_engine("elevenlabs")
 
 
 class VoiceStudioTest(unittest.TestCase):
@@ -57,7 +43,7 @@ class VoiceStudioTest(unittest.TestCase):
         instance.studio = mock.Mock()
         instance.studio.render.side_effect = voicestudio_voice.VoiceStudioError("VoiceStudio isn't running")
         instance._studio_failures = 0
-        instance.local = instance.eleven = None
+        instance.local = None
         instance.voice, instance.speed = "bm_george", 1.0
         instance.kokoro = mock.Mock()
         instance.kokoro.create.return_value = (np.ones(10), 24000)
@@ -135,7 +121,7 @@ class VoiceStudioTest(unittest.TestCase):
         instance = voice.Voice.__new__(voice.Voice)
         instance.studio = mock.Mock()
         instance._studio_reopening = True
-        instance.local = instance.eleven = None
+        instance.local = None
         instance.voice, instance.speed = "bm_george", 1.0
         instance.kokoro = mock.Mock()
         instance.kokoro.create.return_value = (np.ones(10), 24000)
@@ -150,7 +136,7 @@ class VoiceStudioTest(unittest.TestCase):
 
     def test_switching_between_voicestudio_and_kokoro(self):
         instance = voice.Voice.__new__(voice.Voice)
-        instance.eleven = instance.local = instance.studio = None
+        instance.local = instance.studio = None
         instance.speed = 1.0
         with mock.patch.object(voice.threading, "Thread"):
             self.assertEqual(instance.switch_engine("voicestudio"), "voicestudio")
@@ -190,7 +176,7 @@ class VoiceStudioProfilesTest(unittest.TestCase):
 
     def test_switching_between_voicestudio_voices_keeps_the_engine(self):
         instance = voice.Voice.__new__(voice.Voice)
-        instance.eleven = instance.local = instance.studio = None
+        instance.local = instance.studio = None
         instance.speed = 1.0
         with mock.patch.object(voice.threading, "Thread"):
             instance.switch_engine("voicestudio:9e78e6cd")

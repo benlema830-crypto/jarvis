@@ -64,10 +64,11 @@ These are not bugs with one right answer. Nothing was changed.
    Claude and Codex agents get the full environment (Home Assistant token, Telegram token) minus the three paid
    keys. Stripping them is one line, but an agent asked to work on a Home Assistant script may need the token.
    Unattended agents already get none.
-3. **`tools.TERMINAL` is a dead end.** `terminal_task` moved to agent sessions, so the old single terminal
+3. **Removed 2026-12-02.** Was: **`tools.TERMINAL` is a dead end.** `terminal_task` moved to agent sessions, so the old single terminal
    worker is never started, but seven places still check whether it is running, and `terminal_status` and
    `stop_terminal_task` fall back to it. Removing it would simplify all of those.
-4. **ElevenLabs is still wired in** (`elevenlabs_voice.py`, `voice.py`, `switch_voice`, `elevenlabs.bat`, the
+4. **Removed 2026-12-02** (the `.env` helper it lent to `audio_output` now lives in `instance_config.py`; the
+   startup step that blanks `ELEVENLABS_API_KEY` stays). Was: **ElevenLabs is still wired in** (`elevenlabs_voice.py`, `voice.py`, `switch_voice`, `elevenlabs.bat`, the
    classic page). Its key is never loaded, so it can't run. Already on the makeover's to-do list; `audio_output`
    borrows a small helper from that file, which should move first.
 5. **The classic page is still served** (`hud/index.html`, 800 lines, at port 7778 and `/classic`). The plan said

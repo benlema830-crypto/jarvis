@@ -20,7 +20,7 @@ import memory  # noqa: E402
 import reminders  # noqa: E402
 import tools  # noqa: E402
 from ears import split_wake_word  # noqa: E402
-from voice import ElevenLabsEngine, SentenceBuffer, clean_for_speech  # noqa: E402
+from voice import SentenceBuffer, clean_for_speech  # noqa: E402
 
 
 # These tests cover the spoken question itself; the owner's real auto_approve setting must not skip it.
@@ -52,14 +52,6 @@ class SentenceBufferTest(unittest.TestCase):
 class SpeechCleanupTest(unittest.TestCase):
     def test_units_and_markdown(self):
         self.assertEqual(clean_for_speech("**72°F**, 10% rain"), "72 degrees Fahrenheit, 10 percent rain")
-
-    def test_sound_tags_per_model(self):
-        flash = ElevenLabsEngine("k", "v", "eleven_flash_v2_5", 1.0)
-        v4 = ElevenLabsEngine("k", "v", "eleven_v4_turbo", 1.0)
-        self.assertEqual(flash.prepare("[sigh] Very well, sir."), "Very well, sir.")
-        self.assertEqual(v4.prepare("[sigh] Very well, sir."), "[sigh] Very well, sir.")
-        self.assertNotIn("speed", v4.settings)
-        self.assertIn("speed", flash.settings)
 
 
 class WakeWordTest(unittest.TestCase):

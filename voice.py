@@ -4,10 +4,8 @@ Engines:
   voicestudio - The owner's VoiceStudio clone, generated on the GPU by the local
                VoiceStudio app. Falls back to Kokoro if the app is closed.
   qwen       - The owner's local Qwen clone.
-  elevenlabs - ElevenLabs over the network (most human). Audio streams in, so
-               playback starts before the whole sentence is generated.
   kokoro     - Kokoro on the CPU. Instant, offline, and the automatic fallback
-               if ElevenLabs is unavailable or out of credits.
+               when the chosen engine is unavailable.
 
 Sentences are synthesized on one thread and played on another, so the next
 chunk is ready the moment the current one finishes. Sentences that arrive
@@ -25,7 +23,6 @@ import threading
 import time
 
 import numpy as np
-import requests
 import sounddevice as sd
 from kokoro_onnx import Kokoro
 
@@ -42,7 +39,6 @@ if os.path.isfile(PROFILE_PATH):
         VOICE_PROFILE = json.load(_profile_file)
 else:
     VOICE_PROFILE = {}
-KOKORO_ONLY = VOICE_PROFILE.get("kokoro_only", False)
 
 
 def custom_voice_style():
@@ -57,20 +53,18 @@ def custom_voice_style():
     return style.astype(np.float32)
 
 
-RATE = 24000  # Kokoro's rate, and the PCM format we ask ElevenLabs for
-# Sound cues Jarvis may write. Expressive ElevenLabs models perform them; other engines would read them out.
+RATE = 24000  # Kokoro's rate
+# Sound cues Jarvis may write. No engine here performs them, so they are taken out before speaking.
 SOUND_TAGS = re.compile(r"\s*\[(chuckle|laugh|sigh|clear throat|cough|gasp|groan|sniff)\]\s*", re.I)
-ELEVEN_TAGS = {"chuckle": "[soft chuckle]", "laugh": "[laughing]", "sigh": "[sigh]", "clear throat": "[clears throat]"}
 BRITISH_VOICES = ["bm_george", "bm_fable", "bm_lewis", "bm_daniel"]
-ENGINES = ("voicestudio", "qwen", "kokoro", "elevenlabs")
+ENGINES = ("voicestudio", "qwen", "kokoro")
 ENGINE_LABELS = {"voicestudio": "Jarvis (VoiceStudio)", "qwen": "Qwen clone",
-                 "kokoro": "Kokoro", "elevenlabs": "ElevenLabs"}
+                 "kokoro": "Kokoro"}
 
 
 def available_engines() -> list[str]:
     """Engines this copy can offer in the voice picker."""
-    eleven = not KOKORO_ONLY and bool(os.getenv("ELEVENLABS_API_KEY", "").strip())
-    return [e for e in ENGINES if e != "elevenlabs" or eleven]
+    return list(ENGINES)
 
 
 def voice_choices(current: str = "") -> tuple[list[dict], str]:
@@ -283,55 +277,6 @@ class _Player:
             callback()
 
 
-class ElevenLabsError(Exception):
-    def __init__(self, status: int, detail: str):
-        super().__init__(f"ElevenLabs error {status}: {detail}")
-        self.status = status
-
-
-class ElevenLabsEngine:
-    URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream"
-
-    def __init__(self, api_key: str, voice_id: str, model: str, speed: float):
-        self.session = requests.Session()
-        self.session.headers["xi-api-key"] = api_key
-        self.voice_id = voice_id
-        self.model = model
-        self.expressive = model.startswith(("eleven_v3", "eleven_v4"))  # these perform [sigh] etc.
-        self.settings = {
-            "stability": float(os.getenv("ELEVENLABS_STABILITY", "0.5")),
-            "similarity_boost": float(os.getenv("ELEVENLABS_SIMILARITY", "0.75")),
-            "style": float(os.getenv("ELEVENLABS_STYLE", "0")),
-            "use_speaker_boost": True,
-        }
-        if not model.startswith("eleven_v4"):  # v4 has no speed setting
-            self.settings["speed"] = speed
-        self.previous_text = ""
-
-    def prepare(self, text: str) -> str:
-        if self.expressive:
-            return SOUND_TAGS.sub(lambda m: f" {ELEVEN_TAGS.get(m.group(1).lower(), '')} ", text).strip()
-        return SOUND_TAGS.sub(" ", text).strip()
-
-    def stream(self, text: str):
-        """Yield float32 audio pieces (~100 ms each) as they arrive."""
-        body = {"text": self.prepare(text), "model_id": self.model, "voice_settings": self.settings}
-        if self.previous_text and not self.expressive:
-            body["previous_text"] = self.previous_text[-500:]  # keeps intonation flowing between chunks
-        resp = self.session.post(self.URL.format(voice_id=self.voice_id), params={"output_format": "pcm_24000"},
-                                 json=body, stream=True, timeout=(5, 20))
-        if resp.status_code != 200:
-            raise ElevenLabsError(resp.status_code, resp.text[:300])
-        leftover = b""
-        for chunk in resp.iter_content(chunk_size=4800):
-            data = leftover + chunk
-            usable = len(data) // 2 * 2
-            leftover = data[usable:]
-            if usable:
-                yield np.frombuffer(data[:usable], dtype="<i2").astype(np.float32) / 32768.0
-        self.previous_text = text
-
-
 def _chime() -> np.ndarray:
     """Two soft rising notes: "I'm listening"."""
     def note(freq, secs):
@@ -364,7 +309,6 @@ class Voice:
         custom_style = custom_voice_style()
         self.voice = custom_style if custom_style is not None else voice
         self.speed = speed
-        self.eleven = None
         self.local = None
         self.studio = None
         self._studio_failures = 0
@@ -373,9 +317,6 @@ class Voice:
         if engine == 'qwen':
             import qwen_voice
             self.local = qwen_voice.create()
-        self._eleven_failures = 0
-        if engine == "elevenlabs":
-            self._start_elevenlabs()
         self._text_q: queue.Queue[tuple[int, str]] = queue.Queue()
         self._gen = 0  # bumped by stop(); work from an older generation is thrown away
         self._pending = 0
@@ -564,22 +505,7 @@ class Voice:
             return "voicestudio"
         if getattr(self, "local", None) is not None:
             return 'qwen'
-        return "elevenlabs" if self.eleven else "kokoro"
-
-    def _start_elevenlabs(self) -> bool:
-        if KOKORO_ONLY:
-            return False
-        key = os.getenv("ELEVENLABS_API_KEY", "").strip()
-        if not key:
-            return False
-        self.eleven = ElevenLabsEngine(
-            key,
-            os.getenv("ELEVENLABS_VOICE_ID", "JBFqnCBsd6RMkjVDRZzb").strip(),  # "George", a premade British voice
-            os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5").strip(),
-            self.speed,
-        )
-        self._eleven_failures = 0
-        return True
+        return "kokoro"
 
     def _start_voicestudio(self, profile: str = ""):
         from voicestudio_voice import VoiceStudioEngine
@@ -614,30 +540,13 @@ class Voice:
             self.local = None
         if engine != 'voicestudio':
             self.studio = None
-        if engine != 'elevenlabs':
-            self.eleven = None
         if engine == 'qwen':
             import qwen_voice
             self.local = qwen_voice.create()
         elif engine == 'voicestudio':
             self._start_voicestudio(profile)
             threading.Thread(target=self._warm_studio, daemon=True).start()
-        elif engine == 'elevenlabs':
-            self._start_elevenlabs()
         return self.engine
-
-    def _drop_elevenlabs(self, reason: str):
-        print(f"(ElevenLabs voice unavailable: {reason} - switching to Kokoro)", flush=True)
-        hud.emit("error", text=f"ElevenLabs voice unavailable: {reason}")
-        self.eleven = None
-
-    def _eleven_failed(self, reason: str):
-        """A one-off failure: use Kokoro for this sentence; give up after three in a row."""
-        self._eleven_failures += 1
-        if self._eleven_failures >= 3:
-            self._drop_elevenlabs(reason)
-        else:
-            print(f"(ElevenLabs: {reason} - using Kokoro for this sentence)", flush=True)
 
     def _render(self, text: str):
         """Yield audio pieces for `text` from the chosen engine, falling back to Kokoro."""
@@ -669,24 +578,6 @@ class Voice:
             if len(samples):
                 yield samples
             return
-        el = self.eleven
-        if el:
-            started = False
-            try:
-                for piece in el.stream(text):
-                    started = True
-                    yield piece
-                self._eleven_failures = 0
-                return
-            except ElevenLabsError as e:
-                if e.status in (401, 402, 403) or "quota" in str(e).lower():
-                    self._drop_elevenlabs(str(e))  # bad key or out of credits: stop trying this session
-                else:
-                    self._eleven_failed(str(e))
-            except requests.RequestException as e:
-                self._eleven_failed(f"network error {type(e).__name__}")
-            if started:
-                return  # half a sentence already played; don't repeat it in another voice
         text = SOUND_TAGS.sub(" ", text).strip()
         samples, _ = self.kokoro.create(text, voice=self.voice, speed=self.speed, lang="en-gb")
         yield samples.astype(np.float32)

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from dotenv import dotenv_values
 
@@ -25,6 +26,20 @@ BRAIN_PORT = int(os.getenv("JARVIS_BRAIN_PORT") or _ports.get("JARVIS_BRAIN_PORT
 PHONE_PORT = int(os.getenv("JARVIS_PHONE_PORT") or _ports.get("JARVIS_PHONE_PORT") or 7782)
 
 SCRIPTS = ("jarvis.py", "brain.py", "spotify_mcp.py")
+
+
+def set_env(key, value):
+    """Save one setting in this install's .env, replacing its line (commented out or not) or adding one."""
+    path, lines = HERE / ".env", []
+    if path.exists():
+        lines = path.read_text(encoding="utf-8").splitlines()
+    for number, line in enumerate(lines):
+        if re.match(rf"\s*#?\s*{re.escape(key)}\s*=", line):
+            lines[number] = f"{key}={value}"
+            break
+    else:
+        lines.append(f"{key}={value}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def process_script(cmdline, cwd=None, root=HERE):

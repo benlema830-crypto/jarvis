@@ -31,14 +31,12 @@ import worksafe
 import desktop
 import window_control
 from agent import Agent
-from terminal import TerminalWorker
 from agent_sessions import MANAGER as SESSIONS
 
 HOME = os.path.expanduser("~")
 VOICE = None          # set by jarvis.py at startup
 truth_guard.on_receipt = lambda receipt: hud.emit("receipt", **receipt)  # shown beside the reply
 AGENT = Agent()             # operates the screen for multi-step tasks; jarvis.py wires up its callbacks
-TERMINAL = TerminalWorker()  # Claude Code in the background for terminal jobs
 
 
 # ---------- Web ----------
@@ -552,7 +550,6 @@ def running_work():
             found.extend(check() or [])
         except Exception:
             pass
-    look(lambda: ["a terminal task"] if TERMINAL.running else [])
     look(lambda: [f"the {s['name']} agent" for s in SESSIONS.snapshot()["sessions"]
                   if s.get("status") in ("running", "waiting", "pausing")])
     look(lambda: ["a task on the screen"] if AGENT.running else [])
@@ -601,7 +598,8 @@ def self_check(focus: str = "") -> str:
     except Exception as e:
         background.append(f"Where the owner is: unknown ({e})")
     try:
-        background.append("Terminal task: " + (TERMINAL.status() if TERMINAL.running else "none running"))
+        background.append("Terminal task: " + (SESSIONS.status(TASK_SESSION) if SESSIONS.is_running(TASK_SESSION)
+                                               else "none running"))
     except Exception as e:
         background.append(f"Terminal task: unknown ({e})")
     try:
@@ -900,12 +898,11 @@ def set_voice_engine(engine: str) -> str:
 def switch_voice(engine: str) -> str:
     """Switch speaking voice. 'voicestudio' is the owner's Jarvis-like VoiceStudio clone
     (the default). 'qwen' is the owner's older local Qwen clone. 'kokoro' is the lightweight local alternative.
-    'elevenlabs' requires separate paid API access.
 
     Any voice the owner saved in VoiceStudio can be chosen by its name, e.g. 'JARVIS 2.0'.
 
     Args:
-        engine: 'voicestudio', 'qwen', 'kokoro', 'elevenlabs', or a VoiceStudio voice name.
+        engine: 'voicestudio', 'qwen', 'kokoro', or a VoiceStudio voice name.
     """
     import voicestudio_voice
     wanted = engine.strip()
@@ -915,18 +912,13 @@ def switch_voice(engine: str) -> str:
         set_voice_engine(f"voicestudio:{named['id']}")
         return f"Now speaking with the {named['name']} voice."
     engine = wanted.lower()
-    if engine not in ("voicestudio", "elevenlabs", "kokoro", "qwen"):
+    if engine not in ("voicestudio", "kokoro", "qwen"):
         names = ", ".join(p["name"] for p in voicestudio_voice.profiles()) or "none found; is VoiceStudio open?"
-        return f"Choose voicestudio, qwen, kokoro, elevenlabs, or a VoiceStudio voice ({names})."
-    from voice import KOKORO_ONLY
-    if KOKORO_ONLY and engine == "elevenlabs":
-        return "This installation uses local speech only. ElevenLabs is disabled."
+        return f"Choose voicestudio, qwen, kokoro, or a VoiceStudio voice ({names})."
     try:
         now = set_voice_engine(engine)
     except RuntimeError as e:
         return f"Couldn't switch voice: {e}"
-    if engine == "elevenlabs" and now != "elevenlabs":
-        return "ElevenLabs isn't set up - ELEVENLABS_API_KEY is missing from .env. Still using Kokoro."
     return f"Now speaking with the {now} voice."
 
 
@@ -941,7 +933,7 @@ def audio_output(action: str, device: str = "") -> str:
         device: For 'use': a number from 'list'/'test', or part of the device's name. Empty means
             the Windows default.
     """
-    from elevenlabs_voice import set_env
+    import instance_config
     from voice import output_devices
 
     if action == "list":  # rescan first: a speaker that connected after startup isn't in the list yet
@@ -969,7 +961,7 @@ def audio_output(action: str, device: str = "") -> str:
             device = devices[int(device) - 1][1]
         now = VOICE.set_output(device)
         VOICE.wanted_output = ""  # this choice replaces any speaker being waited for
-        set_env("JARVIS_OUTPUT_DEVICE", VOICE.output)
+        instance_config.set_env("JARVIS_OUTPUT_DEVICE", VOICE.output)
         return f"Now speaking through {now}."
     return "Action must be 'list', 'test' or 'use'."
 
@@ -1060,17 +1052,14 @@ TASK_SESSION = 'Jarvis Tasks'
 @beta_tool(eager_input_streaming=True)
 def terminal_status() -> str:
     """How the current terminal task (terminal_task) is going."""
-    if not TERMINAL.running and SESSIONS.is_running(TASK_SESSION):
+    if SESSIONS.is_running(TASK_SESSION):
         return SESSIONS.status(TASK_SESSION)
-    return TERMINAL.status()
+    return "No terminal task is running."
 
 
 @beta_tool(eager_input_streaming=True)
 def stop_terminal_task() -> str:
     """Stop the current terminal task (terminal_task)."""
-    if TERMINAL.running:
-        TERMINAL.cancel()
-        return "Stopping."
     if SESSIONS.is_running(TASK_SESSION):
         SESSIONS.cancel(TASK_SESSION)
         return "Stopping."
@@ -1187,8 +1176,6 @@ def send_agent_task(task: str, name: str = "", mode: str = "research", model: st
         effort: "low" for a small or simple job, "medium" for an ordinary one, "high" for a big, multi-part or
             stubborn one. Leave blank to use what similar tasks needed before.
     """
-    if TERMINAL.running:
-        return "The separate terminal task is still running. Wait or stop it before starting a project agent."
     if SESSIONS.is_running(name) or (not name.strip() and SESSIONS.selected in SESSIONS.workers):
         return SESSIONS.message(task, name)
     return SESSIONS.start(task, name, mode, model=model, effort=effort)
@@ -1234,8 +1221,6 @@ def parallel_agents(goal: str, parts: list[dict], mode: str = "research", projec
             "opus" for the same on Claude Opus 5.5: when the user asks for Opus to lead, or Fable can't be used.
     """
     import parallel
-    if TERMINAL.running:
-        return "The separate terminal task is still running. Wait or stop it first."
     return parallel.GROUPS.start(SESSIONS, goal, parts, mode, project, lead)
 
 
@@ -2243,10 +2228,6 @@ def run_tool(block) -> dict:
     try:
         if refused := stale_request(block.name):
             raise RuntimeError(refused)
-        import preferences
-        if preferences.read().get('subscription_only'):
-            if block.name == 'switch_voice' and block.input.get('engine', '').lower().strip() == 'elevenlabs':
-                raise ValueError('ElevenLabs is disabled; use qwen or kokoro.')
         tool = TOOLS_BY_NAME[block.name]
         result = tool.call(block.input)  # validates the input against the tool's schema
         content = result if isinstance(result, list) else str(result)

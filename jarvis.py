@@ -1164,7 +1164,6 @@ def demo_voices():
         v.say(f"Good evening, sir. This is the {name.split('_')[1].title()} voice. All systems are operational.")
         v.wait()
     print("\nSet your favourite offline voice in .env, e.g.  JARVIS_VOICE=bm_lewis")
-    print("For ElevenLabs voices, run elevenlabs.bat")
 
 
 def hotkey_loop(callback, dictate=None):
@@ -1408,7 +1407,7 @@ def main():
     apps.refresh()
     turns = Turns()
     engine = (preferences.read().get("voice_engine") or os.getenv("JARVIS_TTS")  # the UI's choice wins
-              or ("elevenlabs" if os.getenv("ELEVENLABS_API_KEY") else "kokoro"))
+              or "kokoro")
 
     # Load the voice and ears while the briefing info is fetched in the background
     with ThreadPoolExecutor() as ex:
@@ -1441,7 +1440,7 @@ def main():
     def halt_tasks(everything=True) -> bool:
         """Stop the screen agent, and with `everything` every background agent too. Returns whether one was
         running."""
-        workers = (tools.AGENT, tools.TERMINAL, tools.SESSIONS) if everything else (tools.AGENT,)
+        workers = (tools.AGENT, tools.SESSIONS) if everything else (tools.AGENT,)
         running = [w for w in workers if w.running]
         for worker in running:
             worker.cancel()
@@ -1535,14 +1534,6 @@ def main():
         except Exception as e:
             print(f"(report not saved to the vault: {e!r})", flush=True)
 
-    def on_terminal_done(r):
-        save_report("terminal task", r)
-        status = truth_guard.status_words(r.get("outcome", "done" if r["ok"] else "failed"))
-        # Claude Code's report is already written to be spoken, so say it directly
-        hud.commands.put({"label": f"Terminal task {status}", "chime": True, "say": r["report"], "report": True,
-                          "note": f"[TASK FINISHED] Your terminal task {status} after {r['minutes']} minutes. "
-                                  f"The task was: \"{r['task']}\". The report you read out is the agent's own claim."})
-
     def on_agent_done(r):
         save_report("screen agent", r)
         status = "finished" if r["ok"] else "didn't finish"
@@ -1568,7 +1559,6 @@ def main():
         voice.say(line)
         return True
     tools.AGENT.on_narrate = on_agent_narrate
-    tools.TERMINAL.on_done = on_terminal_done
     def on_session_done(r):
         import away_jobs
         import parallel
