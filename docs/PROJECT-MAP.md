@@ -637,7 +637,11 @@ What was added the same evening (the owner: "do everything"), each tried on the 
   picture is deleted after the answer. Two users:
   - morning_wakeup.py looks before each nudge. An empty bed, seen twice 15 s apart, ends the nudges (he is up and
     dressing, which the presence sensor and the PC can't tell); a body in it is told to Jarvis for the nudge.
-    Nothing changes when the camera can't say. Not yet run on a real morning.
+    Nothing changes when the camera can't say. First real morning 2026-12-03: it said "asleep" at all five
+    nudges and the alarm then stopped with the owner still in bed, and the Bose had come up one second after
+    the alarm stopped waiting for it. Since then: the Bose is reconnected in the minutes before the alarm
+    (`Alarm.prepare`), the tone is longer and louder and grows with each nudge, and while the camera sees him
+    in bed the nudges carry on to ten, with the lights back on, the Bose turned up and one iPhone alert.
   - lights_out.py: between 10 PM and 5 AM, with the phone home, a bedroom light or desk light on and no keyboard,
     mouse or talk for 20 minutes, it looks; "asleep" on two looks five minutes apart switches the ceiling light
     and lamp off and runs `pc_lights.control('off', 'all')`. At most twice a night. Preference `sleep_lights`

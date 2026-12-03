@@ -40,7 +40,7 @@ class AlarmTest(unittest.TestCase):
         a = self.alarm()
         self.assertEqual(a.poll(), 'woke')
         item = self.queued[0]
-        self.assertEqual((item['alarm'], item['output']), (4, pg.SPEAKER))
+        self.assertEqual((item['alarm'], item['alarm_peak'], item['output']), (6, 0.7, pg.SPEAKER))
         self.assertIn('Weather: 40F', item['prompt'])
         self.assertEqual(self.services, [('fan', 'turn_off', {'entity_id': mw.FAN}),
                                          ('light', 'turn_on', {'entity_id': mw.LIGHTS, 'brightness_pct': 100})])
@@ -100,7 +100,7 @@ class AlarmTest(unittest.TestCase):
         self.assertIsNone(a.poll())
         self.now += 60
         self.assertEqual(a.poll(), 'nudged')
-        self.assertEqual(self.queued[-1]['alarm'], 1)
+        self.assertEqual((self.queued[-1]['alarm'], self.queued[-1]['alarm_peak']), (2, 0.5))
         self.last_user = self.now + 1
         self.now += 10
         self.assertEqual(a.poll(), 'up')
@@ -169,6 +169,77 @@ class AlarmTest(unittest.TestCase):
         self.states[pg.PERSON] = {'state': 'not_home'}
         self.now += 86400
         self.assertEqual(self.alarm().poll(), 'not home')
+
+    def test_still_asleep_it_carries_on_past_five_louder_with_the_lights_back_on_and_the_phone(self):
+        # 2026-12-03: the camera saw the owner asleep at all five nudges and the alarm stopped at 6:15.
+        volumes, speaker = [], [0.66]
+
+        def volume(at_least=None, level=None):
+            before = speaker[0]
+            speaker[0] = max(before, at_least) if at_least is not None else level
+            volumes.append(round(speaker[0], 2))
+            return before
+        a = mw.Alarm(self.queued.append, lambda e: self.states[e],
+                     lambda d, s, data: self.services.append((d, s, data)), lambda: '', lambda: self.idle,
+                     lambda: self.last_user, clock=lambda: self.now, speaker_ready=lambda: True,
+                     bed_state=lambda: 'asleep', speaker_volume=volume)
+        a.poll()
+        self.assertEqual(volumes, [0.7])                     # the ring itself: turned up from 0.66
+        self.services.clear()
+        for n in range(mw.MAX_IN_BED):
+            self.now += mw.FOLLOWUP_MINUTES * 60
+            self.assertEqual(a.poll(), 'nudged', n)
+        rings = [(q['alarm'], round(q['alarm_peak'], 1)) for q in self.queued[1:]]
+        self.assertEqual(rings[:5], [(2, 0.5), (3, 0.6), (4, 0.7), (5, 0.8), (6, 0.8)])   # each one longer and louder
+        self.assertEqual(len(rings), 10)
+        self.assertIn('slept through your last call', self.queued[-1]['prompt'])
+        lights = [x for x in self.services if x[0] == 'light']
+        self.assertEqual(len(lights), 10)                    # switched off half awake: on again every time
+        self.assertEqual(len([x for x in self.services if x[0] == 'notify']), 1)   # the phone once, at the third
+        self.assertEqual(volumes[:5], [0.7, 0.8, 0.9, 1.0, 1.0])
+        run = mw._load()['last_run']
+        self.assertEqual((run['phone_alert'], run['lights_again']), ('done', 'done'))
+        self.assertEqual(a.poll(), 'gave up')                # half an hour of it is the end
+        self.assertEqual(speaker[0], 0.66)                   # and the speaker is back where it was
+
+    def test_getting_up_puts_the_speaker_volume_back(self):
+        calls = []
+        a = mw.Alarm(self.queued.append, lambda e: self.states[e], lambda *x: None, lambda: '', lambda: self.idle,
+                     lambda: self.last_user, clock=lambda: self.now, speaker_ready=lambda: True,
+                     speaker_volume=lambda **how: calls.append(how) or 0.4)
+        a.poll()
+        self.last_user = self.now + 1
+        self.now += 10
+        self.assertEqual(a.poll(), 'up')
+        self.assertEqual(calls, [{'at_least': mw.WAKE_VOLUME}, {'level': 0.4}])
+
+    def test_the_speaker_is_brought_up_in_the_minutes_before_the_alarm(self):
+        # 2026-12-03: reconnecting the Bose took 25 s, the alarm waited 24, and the tone went out on a new link.
+        tries, ready = [], [False]
+
+        def speaker_ready():
+            tries.append(self.now)
+            return ready[0]
+        a = mw.Alarm(self.queued.append, lambda e: self.states[e], lambda *x: None, lambda: '', lambda: self.idle,
+                     lambda: self.last_user, clock=lambda: self.now, speaker_ready=speaker_ready)
+        at = lambda h, m, s=0: datetime.datetime(2026, 10, 29, h, m, s).timestamp()
+        self.now = at(6, 30)
+        self.assertFalse(a.prepare())                        # ten minutes out: too early
+        self.now = at(6, 36)
+        self.assertTrue(a.prepare())                         # tried, the speaker did not answer
+        ready[0] = True
+        self.now = at(6, 37)
+        self.assertTrue(a.prepare())
+        self.now = at(6, 38)
+        self.assertFalse(a.prepare())                        # it is up: left alone
+        self.assertEqual(len(tries), 2)
+        ready[0] = False
+        a.prepared = None
+        self.now = at(6, 39)
+        self.assertFalse(a.prepare())                        # a minute out: nothing that could make the alarm late
+        self.now = at(6, 40, 5)
+        self.assertEqual(a.poll(), 'woke')
+        self.assertFalse(a.prepare())                        # ringing: not now
 
 
 class MusicTest(unittest.TestCase):
@@ -326,7 +397,7 @@ class ReconnectTest(unittest.TestCase):
         self.assertEqual(self.run_connect([False, False, True]), (True, 2, 2))
 
     def test_gives_up_when_the_speaker_never_answers(self):
-        self.assertEqual(self.run_connect([False] * 4), (False, 3, 3))
+        self.assertEqual(self.run_connect([False] * 6), (False, 5, 5))
 
     def test_a_failed_request_is_retried_not_raised(self):
         import bluetooth_audio

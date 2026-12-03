@@ -109,8 +109,27 @@ def set_default(name):
     return True
 
 
-def connect(name, attempts=3, wait=8, sleep=time.sleep):
-    """Try to bring the speaker up. True once Windows has it as a live output."""
+def volume(name, at_least=None, level=None):
+    """The speaker's own volume in Windows, 0 to 1, as it was before this call; None when it isn't connected.
+    at_least turns it up to that (never down) and unmutes it; level sets it exactly."""
+    from pycaw.api.endpointvolume import IAudioEndpointVolume
+    _com()
+    device = _find(name, DEVICE_STATE.ACTIVE.value)
+    if device is None:
+        return None
+    control = device._dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None).QueryInterface(IAudioEndpointVolume)
+    before = control.GetMasterVolumeLevelScalar()
+    if at_least is not None:
+        control.SetMute(0, None)
+        level = max(before, at_least)
+    if level is not None and abs(level - before) > 0.005:
+        control.SetMasterVolumeLevelScalar(max(0.0, min(1.0, level)), None)
+    return before
+
+
+def connect(name, attempts=5, wait=8, sleep=time.sleep):
+    """Try to bring the speaker up. True once Windows has it as a live output. From a PC just woken the Bose
+    takes about 25 seconds: three tries of eight seconds missed it by one second on 2026-12-03."""
     if connected(name):
         return True
     for _ in range(attempts):

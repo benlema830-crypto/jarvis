@@ -11,14 +11,19 @@ The routine, in order (ROUTINE below is the summary Jarvis gives when asked):
   2. At the alarm the box fan goes off and the bedroom lights (ceiling group + lamp) come on. On weekdays from
      6:40 to 7:10 the presence automations leave them that way (scripts/bedroom_morning_window.py; that window
      is fixed in Home Assistant and does not move with the alarm).
-  3. Jarvis reconnects the Bose (sleep drops Bluetooth) and makes it the Windows default output. The alarm
-     tone and the briefing play on it. If the Bose can't be reached they play on the PC's default output
-     and the owner's iPhone gets an alert, so the alarm can't go unheard.
+  3. Jarvis reconnects the Bose (sleep drops Bluetooth) and makes it the Windows default output, starting in
+     the minutes before the alarm so the speaker is already up when it rings (prepare). The alarm tone and the
+     briefing play on it, with the speaker turned up to at least WAKE_VOLUME. If the Bose can't be reached
+     they play on the PC's default output and the owner's iPhone gets an alert, so the alarm can't go unheard.
   4. When the briefing ends, Spotify plays preferences "morning_music" (the "Jarvis Morning" playlist)
      on the default output, so on the Bose when it connected.
-  5. Every 3 minutes (up to 5 times) a nudge, until they talk to Jarvis, touch the PC or leave the room. Before
-     each nudge the room camera looks at the bed (room_camera.bed_state): an empty bed, seen twice, ends the
-     nudges, and a body still in it is told to Jarvis so he can say he sees it. No camera, no change.
+  5. Every 3 minutes (up to 5 times) a nudge, until they talk to Jarvis, touch the PC or leave the room. Each
+     nudge rings the tone longer and louder than the one before. Before each nudge the room camera looks at
+     the bed (room_camera.bed_state): an empty bed, seen twice, ends the nudges, and a body still in it is
+     told to Jarvis so he can say he sees it. While the camera still sees them in bed the nudges carry on
+     past the fifth, up to MAX_IN_BED. Seen asleep, the lights are switched on again, the speaker is turned
+     up a step each time, and from the third nudge the iPhone gets an alert. The speaker's volume is put
+     back when the wake-up ends. No camera: five nudges, as before.
 Each run's results are saved in data/morning-wakeup.json ("last_run") and shown by self_check.
 """
 import datetime
@@ -38,6 +43,11 @@ PC_WAKE_AUTOMATION = 'jarvis_morning_wake_pc'
 LATE_LIMIT_MINUTES = 30          # PC woke later than this: skip rather than alarm at a random time
 FOLLOWUP_MINUTES = 3
 MAX_FOLLOWUPS = 5
+MAX_IN_BED = 10                  # nudges while the room camera still sees the owner in bed (30 minutes)
+RING = (6, 0.7)                  # the alarm tone: how many rounds, and how loud the last one is (1.0 is full)
+WAKE_VOLUME = 0.7                # the speaker's own volume is raised to at least this for the alarm
+PHONE_AFTER = 2                  # still asleep at this nudge (counted from 0): the iPhone gets an alert too
+PREPARE_SECONDS = (90, 300)      # the speaker is reconnected this long before the alarm
 LEFT_ROOM_SECONDS = 120          # the room empty this long counts as up
 FAN = 'fan.bedroom_fan'
 LIGHTS = ['light.ceiling_light', 'light.bedroom_lamp']
@@ -47,7 +57,9 @@ ROUTINE = ("Weekdays (Mon-Fri), at 6:40 unless the owner asked for another time 
            "turns off, the bedroom lights turn on, Jarvis reconnects the "
            "Bose speaker, an alarm tone and the morning briefing play on it (iPhone alert if the Bose can't be "
            "reached), then Spotify plays the Jarvis Morning playlist, with up to five nudges three minutes apart "
-           "until the owner is up. Before each nudge the room camera looks at the bed, and an empty bed ends them.")
+           "until the owner is up, each one louder. Before each nudge the room camera looks at the bed: an empty bed ends "
+           "them, and while it still sees the owner in bed they carry on, up to ten, with the lights switched back "
+           "on, the speaker turned up and an alert to the iPhone.")
 # After the briefing: preferences "morning_music" is a Spotify link or a music command ("play my Morning
 # playlist"); unset means resume whatever Spotify last played.
 DEFAULT_MUSIC = 'resume'
@@ -258,7 +270,8 @@ Speak as JARVIS, calling them "sir". No tools, no closing question, nothing inve
 
 
 def nudge_prompt(n, now, bed=None):
-    tone = ("gentle", "a touch drier", "pointed but polite", "openly amused", "the final, firm word")[min(n, 4)]
+    tone = ("gentle", "a touch drier", "pointed but polite", "openly amused", "the final, firm word",
+            "blunt and brief: they slept through your last call")[min(n, 5)]
     seen = {"asleep": " The room camera shows them still lying in bed; you may let on that you can see it.",
             "awake": " The room camera shows them awake but still in bed; you may let on that you can see it."
             }.get(bed, "")
@@ -269,9 +282,11 @@ def nudge_prompt(n, now, bed=None):
 
 class Alarm:
     def __init__(self, put, read_state, call_service, briefing, idle_seconds=None, last_user_turn=None,
-                 clock=time.time, speaker_ready=None, bed_state=None, after_ring=None):
+                 clock=time.time, speaker_ready=None, bed_state=None, after_ring=None, speaker_volume=None):
         self.put, self.read_state, self.call_service = put, read_state, call_service
         self.speaker_ready, self.bed_state, self.after_ring = speaker_ready, bed_state, after_ring
+        self.speaker_volume = speaker_volume   # (at_least=) turns the speaker up and returns where it was; (level=) sets it
+        self.volume_before, self.in_bed, self.prepared = None, False, None
         self.briefing, self.idle_seconds = briefing, idle_seconds
         self.last_user_turn = last_user_turn or (lambda: 0.0)
         self.clock = clock
@@ -288,6 +303,54 @@ class Alarm:
                 return self._wake(now_ts, now)
             return None
         return self._follow_up(now_ts, now)
+
+    def prepare(self):
+        """In the minutes before the alarm, bring the speaker up, so it is already playing when the alarm rings.
+        Reconnecting takes about 25 seconds from a sleeping PC; on 2026-12-03 that was one second longer than
+        the alarm waited, and the tone went out on a link four seconds old. True when it tried."""
+        now = datetime.datetime.fromtimestamp(self.clock())
+        at = wake_time(now.date())
+        if not at or not self.speaker_ready or self.woke_at is not None or self.prepared == now.date():
+            return False
+        ahead = (datetime.datetime.combine(now.date(), at) - now).total_seconds()
+        if not PREPARE_SECONDS[0] <= ahead <= PREPARE_SECONDS[1]:
+            return False
+        try:
+            if self.speaker_ready():
+                self.prepared = now.date()
+            print(f"(Alarm: {ahead / 60:.0f} min to go, the speaker is "
+                  f"{'up' if self.prepared == now.date() else 'not answering yet'})", flush=True)
+        except Exception as e:
+            print(f"(Alarm: the speaker could not be brought up ahead of time: {e})", flush=True)
+        return True
+
+    def _louder(self, at_least):
+        """Turn the speaker up to at least this, remembering where it was the first time."""
+        if not self.speaker_volume:
+            return
+        try:
+            before = self.speaker_volume(at_least=at_least)
+            if self.volume_before is None:
+                self.volume_before = before
+        except Exception as e:
+            print(f"(Morning wake-up: the speaker's volume could not be raised: {e})", flush=True)
+
+    def _end(self, result):
+        """The wake-up is over: the speaker goes back to the volume it had."""
+        self.woke_at, self.in_bed = None, False
+        if self.speaker_volume and self.volume_before is not None:
+            try:
+                self.speaker_volume(level=self.volume_before)
+            except Exception:
+                pass
+        self.volume_before = None
+        return result
+
+    def _phone(self, message):
+        return self._step('notify', PHONE, {
+            'title': 'Good morning - time to get up', 'message': message,
+            'data': {'push': {'sound': {'name': 'default', 'critical': 1, 'volume': 1.0},
+                              'interruption-level': 'critical'}}})
 
     def _wake(self, now_ts, now):
         run = self.saved['last_run'] = {'at': now.isoformat(timespec='seconds')}
@@ -310,22 +373,22 @@ class Alarm:
                 ready = False
         run['speaker'] = 'Bose' if ready else 'Bose NOT connected - played on the PC default output'
         if not ready:
-            run['phone_alert'] = self._step('notify', PHONE, {
-                'title': 'Good morning - time to get up',
-                'message': "Jarvis's alarm is playing, but the Bose speaker isn't connected, so this is the backup.",
-                'data': {'push': {'sound': {'name': 'default', 'critical': 1, 'volume': 1.0},
-                                  'interruption-level': 'critical'}}})
+            run['phone_alert'] = self._phone(
+                "Jarvis's alarm is playing, but the Bose speaker isn't connected, so this is the backup.")
+        else:
+            self._louder(WAKE_VOLUME)
         try:
             briefing = self.briefing()
         except Exception:
             briefing = 'Unavailable.'
-        self.woke_at, self.followups, self.empty_since = now_ts, 0, None
+        self.woke_at, self.followups, self.empty_since, self.in_bed = now_ts, 0, None, False
         run['result'] = 'alarm and briefing queued'
         _save(self.saved)
         if self.after_ring:   # a one-day change for today is done with: the PC's wake-up goes back to the usual
             threading.Thread(target=self.after_ring, daemon=True, name='alarm-pc-wake').start()
-        self.put({'label': 'Morning wake-up', 'alarm': 4, 'output': presence_greeting.SPEAKER,
-                  'prompt': wake_prompt(now, briefing), 'after': lambda _: self.play_music()})
+        self.put({'label': 'Morning wake-up', 'alarm': RING[0], 'alarm_peak': RING[1],
+                  'output': presence_greeting.SPEAKER, 'prompt': wake_prompt(now, briefing),
+                  'after': lambda _: self.play_music()})
         return 'woke'
 
     def _step(self, domain, service, data):
@@ -374,19 +437,35 @@ class Alarm:
         return self.read_state(presence_greeting.SENSOR)['state'] == 'on'
 
     def _follow_up(self, now_ts, now):
-        if self._up(now_ts) or self.followups >= MAX_FOLLOWUPS:
-            self.woke_at = None
-            return 'up' if self.followups < MAX_FOLLOWUPS else 'gave up'
+        # Five nudges, then quiet, used to be the rule whatever the camera saw: on 2026-12-03 it saw the owner
+        # asleep at all five and the alarm stopped at 6:15 with them still in bed.
+        limit = MAX_IN_BED if self.in_bed else MAX_FOLLOWUPS
+        if self._up(now_ts) or self.followups >= limit:
+            return self._end('up' if self.followups < limit else 'gave up')
         if now_ts - self.woke_at < (self.followups + 1) * FOLLOWUP_MINUTES * 60:
             return None
         bed = self._bed(now)
         if bed == 'empty':  # out of bed, though still in the room and not at the PC: getting dressed
-            self.woke_at = None
-            return 'up'
-        self.put({'label': 'Wake-up check', 'alarm': 1, 'output': presence_greeting.SPEAKER,
-                  'prompt': nudge_prompt(self.followups, now, bed)})
+            return self._end('up')
+        n = self.followups
+        self.in_bed = bed in ('asleep', 'awake')
+        if bed == 'asleep':
+            self._asleep(n)
+        self.put({'label': 'Wake-up check', 'alarm': min(n + 2, RING[0]), 'alarm_peak': min(0.5 + 0.1 * n, 0.8),
+                  'output': presence_greeting.SPEAKER, 'prompt': nudge_prompt(n, now, bed)})
         self.followups += 1
         return 'nudged'
+
+    def _asleep(self, n):
+        """The camera still sees them asleep: lights on again (they may have been switched off half awake),
+        the speaker up a step, and from the third nudge the iPhone too, once."""
+        run = self.saved.setdefault('last_run', {})
+        run['lights_again'] = self._step('light', 'turn_on', {'entity_id': LIGHTS, 'brightness_pct': 100})
+        self._louder(min(WAKE_VOLUME + 0.1 * (n + 1), 1.0))
+        if n >= PHONE_AFTER and 'phone_alert' not in run:
+            run['phone_alert'] = self._phone("Jarvis's alarm has been going for a while and the room camera "
+                                             "still sees you asleep.")
+        _save(self.saved)
 
     def _bed(self, now):
         """What the room camera makes of the bed, kept with the run's results. None without a camera."""
@@ -461,10 +540,11 @@ def _save(state):
     temp.replace(PATH)
 
 
-def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None):
+def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None, speaker_volume=None):
     """Run the weekday alarm in the background. False when Home Assistant isn't configured.
     speaker_ready() says whether the Bose is connected (re-checking Bluetooth devices). bed_state() is the
-    room camera's look at the bed before each nudge."""
+    room camera's look at the bed before each nudge. speaker_volume(at_least=) turns the Bose up and returns
+    where it was, and speaker_volume(level=) sets it."""
     import home_assistant
     try:
         home_assistant._config()
@@ -478,12 +558,13 @@ def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None):
     alarm = Alarm(put, lambda entity: home_assistant._api('GET', f'/api/states/{entity}'),
                   lambda domain, service, data: home_assistant._api('POST', f'/api/services/{domain}/{service}', data),
                   briefing, idle, last_user_turn, speaker_ready=speaker_ready, bed_state=bed_state,
-                  after_ring=_sync_quietly)
+                  after_ring=_sync_quietly, speaker_volume=speaker_volume)
 
     def loop():
         awake = False
         while True:
             try:
+                alarm.prepare()
                 alarm.poll()
                 wanted = alarm.woke_at is not None or keep_awake_window(datetime.datetime.now())
                 if wanted != awake:  # the execution state belongs to this thread, so set it here

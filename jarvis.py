@@ -1621,7 +1621,8 @@ def main():
         from voice import find_output
         name = presence_greeting.SPEAKER
         try:
-            bluetooth_audio.connect(name)
+            if not bluetooth_audio.connected(name) and bluetooth_audio.connect(name):
+                time.sleep(3)  # a link this new swallows the first seconds of sound
         except Exception as e:
             print(f"(Couldn't reconnect the speaker: {e})", flush=True)
         if find_output(name) is None:
@@ -1633,6 +1634,12 @@ def main():
         except Exception as e:
             print(f"(Couldn't make the speaker the default output: {e})", flush=True)
         return True
+
+    def bedroom_speaker_volume(**how):
+        """The Bose's own volume: at_least= turns it up and returns where it was, level= sets it."""
+        import bluetooth_audio
+        import presence_greeting
+        return bluetooth_audio.volume(presence_greeting.SPEAKER, **how)
 
     def speaker_watch():
         """Put the voice back on the chosen speaker when it connects after startup or after sleep."""
@@ -1648,6 +1655,7 @@ def main():
     import room_camera
     if morning_wakeup.start(hud.commands.put, gather_greeting_context, lambda: turns.last_user,
                             speaker_ready=bedroom_speaker_ready,
+                            speaker_volume=bedroom_speaker_volume,
                             bed_state=lambda: room_camera.bed_state(confirm_empty=True)):
         print(f"Wake-up armed. {morning_wakeup.plan()}", flush=True)
     import lights_out
@@ -1803,7 +1811,7 @@ def main():
                 output = item.get("output") if isinstance(item, dict) else None
                 with voice.through(output) if output else contextlib.nullcontext():
                     if isinstance(item, dict) and item.get("alarm"):
-                        voice.alarm(item["alarm"])
+                        voice.alarm(item["alarm"], item.get("alarm_peak", 0.45))
                     # Not on the local model: tried on 13 real lines (2026-11-13) it went quiet on "pull it apart"
                     # and read the note out, where Claude got all 13 right.
                     heard = (f"{prompt} {NO_NAME}" if not isinstance(item, dict) and overheard

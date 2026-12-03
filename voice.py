@@ -285,13 +285,15 @@ def _chime() -> np.ndarray:
     return (np.concatenate([note(880, 0.09), note(1320, 0.16)]) * 0.18).astype(np.float32)
 
 
-def _alarm(rounds: int = 4) -> np.ndarray:
-    """The wake-up tone: a bell-like rising arpeggio, repeated and getting louder each round."""
+def _alarm(rounds: int = 4, peak: float = 0.45) -> np.ndarray:
+    """The wake-up tone: a bell-like rising arpeggio, repeated and getting louder each round, the last one at
+    `peak` (0.8 is as loud as it goes without distorting). A single round plays at `peak`."""
     def note(freq, secs):
         t = np.arange(int(RATE * secs)) / RATE
         return (np.sin(2 * np.pi * freq * t) + 0.3 * np.sin(4 * np.pi * freq * t)) * np.exp(-t * 4)
     phrase = np.concatenate([note(f, 0.28) for f in (523, 659, 784, 1047)] + [np.zeros(int(RATE * 0.6))])
-    loud = np.linspace(0.12, 0.45, rounds)
+    peak = max(0.05, min(float(peak), 0.8))
+    loud = np.linspace(min(0.12, peak), peak, rounds) if rounds > 1 else [peak]
     return np.concatenate([phrase * v for v in loud] + [np.zeros(int(RATE * 0.5))]).astype(np.float32)
 
 
@@ -620,9 +622,9 @@ class Voice:
         """Play the "listening" chime right away."""
         self._play(self._chime)
 
-    def alarm(self, rounds: int = 4):
+    def alarm(self, rounds: int = 4, peak: float = 0.45):
         """Play the wake-up tone; speech queued after it plays once it ends."""
-        self._play(_alarm(rounds))
+        self._play(_alarm(rounds, peak))
 
     def stop(self):
         """Stop talking immediately and drop everything queued."""
