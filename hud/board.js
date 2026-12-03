@@ -305,6 +305,7 @@
       speakerOn = !!ping.speaker;
     } catch (error) { return; }
     speaker.hidden = false; showSpeaker();
+    nightWatch();   // only the laptop: the page that has the bridge's speaker switch
     document.addEventListener('click', () => { if (blocked) { blocked = false; showSpeaker(); } });
     speaker.addEventListener('click', async () => {
       try {
@@ -317,11 +318,35 @@
     speakerLoop();
   }
 
+  // After dark, once the room's lights are off, the laptop on the shelf shows the night display instead (night.html;
+  // night_dash.py decides when). A click there comes back here and holds the board for half an hour.
+  async function nightWatch() {
+    let held = 0; try { held = Number(localStorage.getItem('jarvis-night-hold')) || 0; } catch (error) { /* no hold */ }
+    if (Date.now() - held > 30 * 60000) {
+      try {
+        const response = await get('/night-data');
+        if (response.ok && (await response.json()).night === true) return location.replace('/night');
+      } catch (error) { /* Jarvis restarting: ask again */ }
+    }
+    setTimeout(nightWatch, 30000);
+  }
+
+  // The board's own files changed on the PC (an update): load them, so nobody has to walk over to the laptop to refresh it.
+  let version = '';
+  async function versionWatch() {
+    try {
+      const found = (await (await get('/ui-version')).json()).version;
+      if (version && found && found !== version) return location.reload();
+      version = version || found;
+    } catch (error) { /* Jarvis restarting: ask again */ }
+    setTimeout(versionWatch, 120000);
+  }
+
   if (PHONE) {
-    const back = document.querySelector('.quiet-link'); back.textContent = 'Chat'; back.setAttribute('aria-label', 'Back to the chat');
+    const back = document.querySelector('a.quiet-link:not([id])'); back.textContent = 'Chat'; back.setAttribute('aria-label', 'Back to the chat');
     if (!key) return signIn();
   }
   tick(); setInterval(tick, 1000);
   refresh(); queue(); setInterval(queue, 30000);
-  if (PHONE) listenWithKey(); else { listen(); speakerSetup(); }
+  if (PHONE) listenWithKey(); else { listen(); speakerSetup(); versionWatch(); $('nightLink').hidden = false; }
 })();

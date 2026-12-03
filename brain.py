@@ -105,6 +105,10 @@ ASSETS = {"/brain.css": ("brain.css", "text/css"), "/brain.js": ("brain.js", "te
           "/vendor/TextureUtils.js": ("vendor/TextureUtils.js", "text/javascript"),
           "/board": ("board.html", "text/html"), "/board.css": ("board.css", "text/css"),
           "/board.js": ("board.js", "text/javascript"),
+          # The night display: what the laptop on the shelf shows after dark (night_dash.py has its data).
+          "/night": ("night.html", "text/html"), "/night.css": ("night.css", "text/css"),
+          "/night.js": ("night.js", "text/javascript"), "/night-kit.js": ("night-kit.js", "text/javascript"),
+          "/night-land.js": ("night-land.js", "text/javascript"),
           "/": ("brain.html", "text/html")}
 # The workshop's 3D stage is a sandboxed frame, so its request for three.js arrives with no origin ("null").
 # That one file is a public library with nothing of the owner's in it, so any page may read it.
@@ -201,6 +205,9 @@ def serve():
                 return snapshot(), 200
             if route == "/ui-version" and get:
                 return {"version": ui_version()}, 200
+            if route == "/night-data" and get:
+                import night_dash
+                return night_dash.snapshot(), 200
             if route == '/response-settings' and (get or post):
                 import response_settings
                 return response_settings.read() if get else response_settings.update(self.payload(2000)),200

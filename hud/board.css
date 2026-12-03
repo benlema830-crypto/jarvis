@@ -182,3 +182,6 @@ body[data-phone] .jarvis{min-width:0;overflow:hidden;text-overflow:ellipsis}
 body[data-phone] .quiet-link{display:inline-block;min-height:36px;line-height:22px;padding:6px 14px}
 body[data-phone] #clock{display:none}
 body[data-phone] .rail{padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+
+/* The night display link is offered on the laptop and the PC, never in the phone app (board.js shows it). */
+.quiet-link[hidden]{display:none}
