@@ -262,7 +262,8 @@ const horizonPlate = {
     const near = up ? 1 : smooth((mood.alt + 18) / 17);        // how close the sun is to showing
     // First light: a glow on the horizon where the sun will come up, wider and stronger as it gets close.
     ctx.save(); ctx.beginPath(); ctx.rect(view.x0 - 40, view.y0 - 40, view.x1 - view.x0 + 80, HY - view.y0 + 40); ctx.clip();   // 40: the picture wanders a few pixels
-    halo(up ? sx : X1, HY, 150 + 640 * near, (.05 + .42 * near) * inked(life, .6, 3), near > .5);
+    const high = clamp(Math.abs(sy - HY) / DEEP);               // a low sun is small and soft; it grows as it climbs
+    halo(up ? sx : X1, HY, 150 + 640 * near, (.05 + .2 * near) * inked(life, .6, 3));   // in the ink's own colour: warm, never grey
     ctx.restore();
     line(90, HY, 1510, HY, .85, 2.4, easeOut(inked(life, 0, 1.6)));
     // An hour mark for every hour of the night, with the clock hour over every third one.
@@ -293,7 +294,7 @@ const horizonPlate = {
     for (const [x, on] of [[X0, true], [X1, drawn >= 1]]) if (on) { ctx.fillStyle = ink.line(.9); ctx.beginPath(); ctx.arc(x, HY, 5, 0, TAU); ctx.fill(); }
     // The sun.
     const lit = easeOut(inked(life, 1.2, 1.4)), beat = calm ? 1 : 1 + .05 * Math.sin(t * 1.3);
-    halo(sx, sy, (70 + 150 * near) * beat, (.34 + .3 * near) * lit, true);
+    halo(sx, sy, (70 + 150 * near) * (.5 + .5 * high) * beat, (.34 + .3 * near) * (.62 + .38 * high) * lit, true);
     ctx.fillStyle = ink.hot(lit); ctx.beginPath(); ctx.arc(sx, sy, 13 * lit, 0, TAU); ctx.fill();
     // Each end of the night, named beside its end of the line.
     const names = up ? ['SUNRISE', 'SUNSET'] : ['SUNSET', 'SUNRISE'], ty = up ? -84 : 40, pn = inked(life, 1.4, 1.6);
