@@ -65,10 +65,10 @@ READ_TOOLS = frozenset({
     "watch_video", "web_search", "WebSearch", "WebFetch", "show_search_results"})
 # Tools whose normal return is itself the proof: they write a local record and read it back or fail loudly.
 PROVEN_BY_RETURN = frozenset({
-    "remember", "update_memory", "correct_memory", "forget", "set_reminder", "cancel_reminder", "add_task",
+    "remember", "update_memory", "correct_memory", "forget", "set_reminder", "cancel_reminder", "set_alarm", "add_task",
     "complete_task", "create_knowledge_note", "edit_file", "write_file"})
 # A failure of one of these is always worth telling the owner, even if the brain's reply glosses over it.
-MUST_REPORT_FAILURE = frozenset({"home_control", "screen_sync", "pc_lights", "send_telegram", "send_email", "set_reminder", "add_task", "remember",
+MUST_REPORT_FAILURE = frozenset({"home_control", "screen_sync", "pc_lights", "send_telegram", "send_email", "set_reminder", "set_alarm", "add_task", "remember",
                                  "queue_away_job", "send_agent_task", "terminal_task"})
 CONFIRMED, SENT, WAITING, UNKNOWN, FAILED = "confirmed", "sent", "waiting", "unknown", "failed"
 _ADMITS = re.compile(r"\b(?:not|never|no luck|unable|fail\w*|unconfirmed|problem|error|refus\w*|declin\w*|"

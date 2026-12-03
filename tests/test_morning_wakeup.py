@@ -84,7 +84,8 @@ class AlarmTest(unittest.TestCase):
         self.assertEqual(len(self.queued), 1)
         text = '\n'.join(mw.describe())
         self.assertIn('lights failed: Ceiling Light unavailable', text)
-        self.assertIn('Weekdays (Mon-Fri) at 6:40', text)
+        self.assertIn('Weekdays (Mon-Fri), at 6:40 unless', text)
+        self.assertIn('Next alarm:', text)
 
     def test_not_home_is_recorded_and_nothing_happens(self):
         self.states[pg.PERSON] = {'state': 'not_home'}
@@ -225,6 +226,88 @@ class MorningWindowTest(unittest.TestCase):
             self.script.fan_config(self.automation('something_else', 'arrive', 'fan.turn_on'))
         with self.assertRaises(ValueError):
             self.script.fan_config(self.automation(self.script.FAN_ID, 'arrive', 'light.turn_on'))
+
+
+class SettingTest(unittest.TestCase):
+    """The owner asks for another time: the routine, the PC's wake-up and the night display all follow.
+    2026-12-02 is a Wednesday."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        patcher = mock.patch.object(mw, 'PATH', Path(self.tmp.name) / 'wake.json')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.home = {'id': mw.PC_WAKE_AUTOMATION, 'actions': [{'action': 'script.wake_pc'}],
+                     'triggers': [{'trigger': 'time', 'at': '06:35:00', 'weekday': ['mon', 'tue', 'wed', 'thu', 'fri']}]}
+        self.night = datetime.datetime(2026, 12, 2, 23, 40)
+
+    def api(self, method, endpoint, data=None):
+        self.assertEqual(endpoint, '/api/config/automation/config/' + mw.PC_WAKE_AUTOMATION)
+        if method == 'POST':
+            self.home = data
+        return dict(self.home)
+
+    def wakes(self):
+        return [(t['at'], t['weekday']) for t in self.home['triggers']]
+
+    def test_untouched_it_is_640_on_weekdays(self):
+        self.assertEqual(mw.wake_time(datetime.date(2026, 12, 3)), datetime.time(6, 40))
+        self.assertIsNone(mw.wake_time(datetime.date(2026, 12, 5)))
+        self.assertIn('already wakes the PC', mw.sync_pc_wake(self.night, self.api))
+
+    def test_one_morning_at_six(self):
+        said = mw.set_alarm('06:00', 'next', now=self.night, api=self.api)
+        self.assertIn('Next alarm: Thursday Dec 3, 6:00 AM. That is a one-day change; weekdays are otherwise 6:40 AM.', said)
+        found = mw.around(self.night)
+        self.assertEqual((found['next'], found['prev']), (datetime.datetime(2026, 12, 3, 6, 0), datetime.datetime(2026, 12, 2, 6, 40)))
+        self.assertEqual(mw.wake_time(datetime.date(2026, 12, 4)), datetime.time(6, 40))
+        self.assertTrue(mw.due(datetime.datetime(2026, 12, 3, 6, 0, 5), '2026-12-02'))
+        self.assertFalse(mw.due(datetime.datetime(2026, 12, 3, 5, 59), '2026-12-02'))
+        self.assertFalse(mw.due(datetime.datetime(2026, 12, 3, 6, 40), '2026-12-03'))      # it rang at six: not again at 6:40
+        self.assertTrue(mw.keep_awake_window(datetime.datetime(2026, 12, 3, 5, 52)))
+        self.assertEqual(self.wakes(), [('05:55:00', ['thu']), ('06:35:00', ['mon', 'tue', 'wed', 'fri'])])
+        # After it has rung, the PC's wake-up goes back to the usual for every day.
+        mw.sync_pc_wake(datetime.datetime(2026, 12, 3, 6, 1), self.api)
+        self.assertEqual(self.wakes(), [('06:35:00', ['mon', 'tue', 'wed', 'thu', 'fri'])])
+
+    def test_a_new_time_for_good(self):
+        said = mw.set_alarm('6am', now=self.night, api=self.api)
+        self.assertIn('Next alarm: Thursday Dec 3, 6:00 AM.', said)
+        self.assertNotIn('one-day', said)
+        self.assertEqual(mw.wake_time(datetime.date(2026, 12, 9)), datetime.time(6, 0))
+        self.assertEqual(self.wakes(), [('05:55:00', ['mon', 'tue', 'wed', 'thu', 'fri'])])
+
+    def test_skipping_a_morning_and_a_weekend_alarm(self):
+        said = mw.set_alarm(day='next', off=True, now=self.night, api=self.api)
+        self.assertIn('Next alarm: Friday Dec 4, 6:40 AM.', said)
+        self.assertIn('No alarm on Thursday Dec 3.', said)
+        self.assertFalse(mw.due(datetime.datetime(2026, 12, 3, 6, 40), None))
+        mw.set_alarm('09:15', '2026-12-05', now=self.night, api=self.api)
+        self.assertEqual(mw.wake_time(datetime.date(2026, 12, 5)), datetime.time(9, 15))
+        self.assertIn(('09:10:00', ['sat']), self.wakes())
+        self.assertEqual(self.wakes(), [('06:35:00', ['mon', 'tue', 'wed', 'fri']), ('09:10:00', ['sat'])])
+
+    def test_what_it_cannot_read_changes_nothing(self):
+        for time_of_day, day in (('soon', ''), ('25:00', ''), ('06:00', 'someday'), ('06:00', '2026-12-01')):
+            with self.assertRaises(ValueError):
+                mw.set_alarm(time_of_day, day, now=self.night, api=self.api)
+        self.assertEqual(mw.wake_time(datetime.date(2026, 12, 3)), datetime.time(6, 40))
+
+    def test_home_assistant_down_is_said_and_the_time_still_changes(self):
+        def down(*_):
+            raise OSError('unreachable')
+        said = mw.set_alarm('06:00', 'next', now=self.night, api=down)
+        self.assertIn('Home Assistant could not be told', said)
+        self.assertEqual(mw.wake_time(datetime.date(2026, 12, 3)), datetime.time(6, 0))
+
+    def test_the_tool_is_offered(self):
+        import local_brain
+        import tools
+        import truth_guard
+        self.assertIn(tools.set_alarm, tools.TOOLS)
+        self.assertIn('set_alarm', local_brain.TOOLS)
+        self.assertIn('set_alarm', truth_guard.MUST_REPORT_FAILURE)
 
 
 class ReconnectTest(unittest.TestCase):

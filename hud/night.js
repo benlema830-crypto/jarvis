@@ -1,11 +1,10 @@
-/* The night display: what the laptop on the shelf shows after dark. Reads /night-data (night_dash.py) and the live
-   event stream; it shows, it never controls. Drawn on one canvas in a 1600 x 900 stage scaled to the screen.
+/* The night display: what the laptop on the shelf shows after dark. Reads /night-data (night_dash.py);
+   it shows, it never controls. Drawn on one canvas in a 1600 x 900 stage scaled to the screen.
 
    One slow sky of stars is always there. Every half minute or so the time takes the screen, each time with a
    different face (night-clocks.js: stars, drums, a dial, sand, words, a tunnel, blinds); between those, a plate:
      horizon   the night as a valley under the horizon line, the sun rolling along it towards sunrise and the alarm
      weather   the wind as it really blows, what is really falling, the temperature
-     orb       Jarvis, breathing slowly, and what finished overnight; he takes the screen whenever he is talking
      launch    the next rocket on its pad and the countdown to it
      station   the space station over the Earth right now, and how far it is from this room
    The ink is red at night and warms to amber towards sunrise and in the twenty minutes before the alarm. When the
@@ -37,8 +36,8 @@ const MONTHS = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 
 const two = n => String(n).padStart(2, '0');
 const clockWords = ms => { const w = wall(ms); return `${(w.h + 11) % 12 + 1}:${two(w.m)}`; };
 
-/* ---------- What Jarvis knows (night_dash.py) and what he is doing ---------- */
-let data = { place: null, weather: null, launch: null, iss: null, room: {}, wake: {}, jobs: {}, night: true };
+/* ---------- What Jarvis knows (night_dash.py) ---------- */
+let data = { place: null, weather: null, launch: null, iss: null, room: {}, wake: {}, night: true };
 let heardAt = 0, dayPolls = 0, version = null, stale = false;
 async function refresh() {
   let wait = 15000;
@@ -62,25 +61,6 @@ async function checkVersion() {   // the page's own files changed on the PC: rel
     version = version || found;
   } catch (error) { /* next time */ }
 }
-const jarvis = { state: 'standby', level: 0, levelAt: 0, changed: 0, online: false, greeted: false };
-function listen() {
-  const stream = new EventSource('/events');
-  stream.onmessage = message => {
-    let event; try { event = JSON.parse(message.data); } catch (error) { return; }
-    if (event.type === 'hello' || event.type === 'state') {
-      const state = event.state || 'standby';
-      if (state !== jarvis.state && jarvis.greeted) jarvis.changed = performance.now();
-      jarvis.state = state; jarvis.online = true; jarvis.greeted = true;
-    } else if (event.type === 'level') { jarvis.level = clamp((event.v || 0) * 4); jarvis.levelAt = performance.now(); }
-  };
-  stream.onerror = () => { jarvis.online = false; jarvis.state = 'standby'; };   // EventSource reconnects by itself
-}
-// Thinking and speaking always count. "Listening" is also where he rests when set to listen all the time, so it only
-// counts for a little while after he switched into it (the chime, a follow-up).
-function busy() {
-  if (jarvis.state === 'thinking' || jarvis.state === 'speaking') return jarvis.state;
-  return jarvis.state === 'listening' && jarvis.changed && performance.now() - jarvis.changed < 20000 ? 'listening' : '';
-}
 const reachable = () => heardAt && performance.now() - heardAt < 120000;
 
 /* ---------- The feel of the hour: how warm the ink is, how bright, and whether anyone is here to see it ---------- */
@@ -95,7 +75,7 @@ function feel(ms, dt) {
   const gain = lerp(1, .68, smooth((-mood.alt - 6) / 8) * (1 - warm));
   const ease = 1 - Math.exp(-dt / 3);
   mood.warm += (warm - mood.warm) * ease; mood.gain += (gain - mood.gain) * ease;
-  const empty = reachable() && data.room && data.room.occupied === false && !busy() && !pinned;
+  const empty = reachable() && data.room && data.room.occupied === false && !pinned;
   mood.dark = clamp(mood.dark + dt * (empty ? 1 / 5 : -1 / 1.4));
   ink.set(mood.warm, mood.gain);
 }
@@ -399,52 +379,6 @@ const weatherPlate = {
   },
 };
 
-/* ---------- Jarvis ---------- */
-const orbPlate = {
-  id: 'orb', dur: 24, stars: .6, awake: 0, rings: [], breath: 0, yaw: 0,
-  ready: () => true,
-  enter() { this.rings = []; },
-  line() {
-    const doing = busy(), j = data.jobs || {}, n = (count, word) => `${count} ${word}${count === 1 ? '' : 'S'}`;
-    if (doing) return [doing.toUpperCase()];
-    if (!reachable()) return ["CAN'T REACH JARVIS"];
-    const night = wall(nowMs()).h < 12 ? 'OVERNIGHT' : 'THIS EVENING', out = [];
-    if (j.done) out.push(`${n(j.done, 'JOB')} FINISHED ${night}`);
-    if (j.failed) out.push(`${n(j.failed, 'JOB')} ${j.failed === 1 ? 'NEEDS' : 'NEED'} A LOOK`);
-    if (j.running) out.push(`${n(j.running, 'JOB')} STILL RUNNING`);
-    return out.length ? out : ['STANDING WATCH'];
-  },
-  draw(life, left, ms, t, dt) {
-    const doing = busy(), level = performance.now() - jarvis.levelAt < 400 ? jarvis.level : 0;
-    this.awake += ((doing ? 1 : 0) - this.awake) * (1 - Math.exp(-dt / .5));
-    const pace = lerp(.32, 1, this.awake), show = smooth(life / 2.2);
-    this.breath += dt * TAU / 5.4; this.yaw += dt * .06 * pace;
-    const breath = Math.sin(this.breath), unit = 258 * (1 + .018 * breath * (1 - this.awake)), cx = 800, cy = 392;
-    // A ring of light leaves him with every breath out.
-    if (!calm && Math.sin(this.breath - dt * TAU / 5.4) < .95 && breath >= .95) this.rings.push(0);
-    ctx.lineWidth = 1.4;
-    this.rings = this.rings.filter(age => age < 6).map(age => {
-      const k = age / 6; ctx.strokeStyle = ink.line(.3 * (1 - k) * (1 - k) * show);
-      ctx.beginPath(); ctx.arc(cx, cy, unit * (.95 + .9 * easeOut(k)), 0, TAU); ctx.stroke();
-      return age + dt;
-    });
-    halo(cx, cy, unit * 1.45, (.05 + .03 * breath + .08 * this.awake) * show);
-    K.orbBudget.scale = scale; K.orbBudget.max = Math.min(1100, Math.max(320, Math.round(H * .8)));
-    ctx.save(); ctx.translate(cx, cy);
-    const glowed = lerp(.4 + .1 * breath, .85, this.awake) * show;
-    const drew = window.J.shellOrb && window.J.shellOrb.draw(ctx, unit, { dt: dt * pace, listening: doing === 'listening' ? 1 : 0, thinking: doing === 'thinking' ? 1 : 0,
-      speaking: doing === 'speaking' ? 1 : 0, level, color: ink.rgb.map(v => v * ink.gain), yaw: this.yaw, pitch: .2, density: 1, alpha: glowed, still: calm });
-    ctx.restore();
-    if (!drew) {                              // no 3D here: three plain rings stand in for him
-      ctx.lineWidth = 2;
-      for (const [r, a] of [[.82, .8], [.6, .45], [.36, .25]]) { ctx.strokeStyle = ink.line(a * glowed); ctx.beginPath(); ctx.arc(cx, cy, unit * r, 0, TAU); ctx.stroke(); }
-    }
-    const lines = this.line(), turn = 7, at = Math.max(0, life - 1.6), which = Math.floor(at / turn) % lines.length, into = at % turn;
-    const single = lines.length === 1 && at >= turn;
-    words(fit([[lines[which], 50]], 1300), 800, 800, 50, { align: 'center', weight: .095, a: .9 * (single ? 1 : smooth((turn - into) / .7)), p: single ? 1 : clamp(into / 1.5), track: 24, hot: !!doing });
-  },
-};
-
 /* ---------- The next launch ---------- */
 function padArt() {
   const nose = []; for (let i = 0; i <= 10; i++) { const h = i / 10; nose.push(330 - 28 * (1 - Math.pow(h, 1.75)), 404 - 86 * h); }
@@ -573,26 +507,23 @@ const stationPlate = {
 };
 
 /* ---------- Which plate has the screen ---------- */
-const PLATES = { clock: clockPlate, horizon: horizonPlate, weather: weatherPlate, orb: orbPlate, launch: launchPlate, station: stationPlate };
-const ORDER = ['horizon', 'weather', 'orb', 'launch', 'station'];
+const PLATES = { clock: clockPlate, horizon: horizonPlate, weather: weatherPlate, launch: launchPlate, station: stationPlate };
+const ORDER = ['horizon', 'weather', 'launch', 'station'];
 const stageNow = { plate: clockPlate, since: 0, dur: clockPlate.dur, next: 0, held: 0 };
 function take(plate, t) {
   if (plate !== clockPlate) releaseAll();   // however the clock was left, its stars go home
   stageNow.plate = plate; stageNow.since = t; plate.enter(); stageNow.dur = plate.dur; sky.wanted = plate.stars;   // the clock picks its face, and so its length, as it enters
 }
 function direct(t) {
-  const s = stageNow, doing = busy();
+  const s = stageNow;
   if (pinned && PLATES[pinned]) {          // ?plate=...: that plate as soon as it has its data, and nothing else
     const want = PLATES[pinned];
     if (s.plate !== want && want.ready()) take(want, t);
     if (s.plate === want) s.dur = t - s.since + 1e6; else if (t - s.since >= s.dur) take(clockPlate, t);
     return;
   }
-  if (doing && s.plate !== orbPlate) { s.dur = Math.min(s.dur, t - s.since + .8); s.jump = true; }      // he is talking: the orb comes forward
-  if (doing && s.plate === orbPlate) s.dur = Math.max(s.dur, t - s.since + 5);
   if (t - s.since < s.dur) return;
-  if (stale && !doing) return location.reload();
-  if (s.jump) { s.jump = false; return take(orbPlate, t); }
+  if (stale) return location.reload();
   if (s.plate !== clockPlate) return take(clockPlate, t);
   for (let i = 0; i < ORDER.length; i++) {
     const plate = PLATES[ORDER[(s.next + i) % ORDER.length]];
@@ -664,7 +595,7 @@ async function stayAwake() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = performance.now(); stayAwake(); } });
 addEventListener('resize', resize);
 resize(); take(clockPlate, 0);
-refresh(); listen(); stayAwake(); checkVersion(); setInterval(checkVersion, 180000);
+refresh(); stayAwake(); checkVersion(); setInterval(checkVersion, 180000);
 requestAnimationFrame(frame);
-window.nightDisplay = { get data() { return data; }, get frames() { return frames; }, mood, sky, jarvis, stage: stageNow, get face() { return clockPlate.face.id; } };   // for the browser check
+window.nightDisplay = { get data() { return data; }, get frames() { return frames; }, mood, sky, stage: stageNow, get face() { return clockPlate.face.id; } };   // for the browser check
 })();

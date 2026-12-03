@@ -1,10 +1,16 @@
-"""Weekday wake-up at 6:40: an alarm tone on the bedroom speaker, then Jarvis's morning briefing.
+"""Weekday wake-up, 6:40 unless the owner asked for another time: an alarm tone on the bedroom speaker, then
+Jarvis's morning briefing.
+
+The time lives in data/alarm.json: the weekday time, and changes for single days (another time, or no alarm).
+set_alarm() changes it, and everything that needs the time asks wake_time() or around(): this routine, the
+PC's wake-up in Home Assistant (sync_pc_wake) and the night display (night_dash.py).
 
 The routine, in order (ROUTINE below is the summary Jarvis gives when asked):
-  1. 6:35 Home Assistant wakes the PC over Wi-Fi (automation "Jarvis: wake the PC for the morning
-     alarm", weekdays, only when the owner's phone is home).
-  2. 6:40 the box fan goes off and the bedroom lights (ceiling group + lamp) come on. Until 7:10 the
-     presence automations leave them that way (scripts/bedroom_morning_window.py).
+  1. Five minutes before, Home Assistant wakes the PC over Wi-Fi (automation "Jarvis: wake the PC for the
+     morning alarm", only when the owner's phone is home).
+  2. At the alarm the box fan goes off and the bedroom lights (ceiling group + lamp) come on. On weekdays from
+     6:40 to 7:10 the presence automations leave them that way (scripts/bedroom_morning_window.py; that window
+     is fixed in Home Assistant and does not move with the alarm).
   3. Jarvis reconnects the Bose (sleep drops Bluetooth) and makes it the Windows default output. The alarm
      tone and the briefing play on it. If the Bose can't be reached they play on the PC's default output
      and the owner's iPhone gets an alert, so the alarm can't go unheard.
@@ -24,8 +30,11 @@ from pathlib import Path
 
 import presence_greeting
 
-WAKE_AT = datetime.time.fromisoformat(os.getenv('JARVIS_WAKE_AT', '06:40'))  # override only for a rehearsal
+STANDING = datetime.time(6, 40)  # the weekday alarm until the owner asks for another time
+REHEARSAL = os.getenv('JARVIS_WAKE_AT')  # a rehearsal: ring at this time today, whatever is saved
 DAYS = range(0, 5)               # Monday-Friday
+PC_WAKE_MINUTES = 5              # Home Assistant wakes the PC this long before the alarm
+PC_WAKE_AUTOMATION = 'jarvis_morning_wake_pc'
 LATE_LIMIT_MINUTES = 30          # PC woke later than this: skip rather than alarm at a random time
 FOLLOWUP_MINUTES = 3
 MAX_FOLLOWUPS = 5
@@ -33,8 +42,9 @@ LEFT_ROOM_SECONDS = 120          # the room empty this long counts as up
 FAN = 'fan.bedroom_fan'
 LIGHTS = ['light.ceiling_light', 'light.bedroom_lamp']
 PHONE = 'mobile_app_jarvis'      # Home Assistant notify service for the owner's iPhone
-ROUTINE = ("Weekdays (Mon-Fri) at 6:40: Home Assistant wakes the PC at 6:35 if the phone is home; then the fan "
-           "turns off and stays off until 7:10 unless asked for, the bedroom lights turn on, Jarvis reconnects the "
+ROUTINE = ("Weekdays (Mon-Fri), at 6:40 unless the owner asked for another time (set_alarm changes the time, moves "
+           "one day or skips one): Home Assistant wakes the PC five minutes before if the phone is home; then the fan "
+           "turns off, the bedroom lights turn on, Jarvis reconnects the "
            "Bose speaker, an alarm tone and the morning briefing play on it (iPhone alert if the Bose can't be "
            "reached), then Spotify plays the Jarvis Morning playlist, with up to five nudges three minutes apart "
            "until the owner is up. Before each nudge the room camera looks at the bed, and an empty bed ends them.")
@@ -45,11 +55,180 @@ DEFAULT_MUSIC = 'resume'
 PATH = Path(__file__).resolve().parent / 'data' / 'morning-wakeup.json'
 
 
+def _clock(text):
+    """'06:00', '6:00', '6', '6am', '6:30 PM' as a time; None when it isn't one."""
+    import re
+    found = re.fullmatch(r'\s*(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*([ap])?\.?m?\.?\s*', str(text or '').lower())
+    if not found:
+        return None
+    hour, minute, half = int(found[1]), int(found[2] or 0), found[3]
+    if half:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if half == 'p' else 0)
+    return datetime.time(hour, minute) if hour < 24 and minute < 60 else None
+
+
+def settings():
+    """What the owner has asked for: {'time': a time, or None for no weekday alarm; 'once': {date: time or None}}."""
+    try:
+        saved = json.loads(PATH.with_name('alarm.json').read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        saved = {}
+    saved = saved if isinstance(saved, dict) else {}
+    standing = None if saved.get('time') == 'off' else _clock(saved.get('time')) or STANDING
+    once = {}
+    for day, value in (saved.get('once') or {}).items() if isinstance(saved.get('once'), dict) else ():
+        try:
+            day = datetime.date.fromisoformat(day)
+        except (TypeError, ValueError):
+            continue
+        if value == 'off' or _clock(value):
+            once[day] = _clock(value)
+    return {'time': standing, 'once': once}
+
+
+def _keep(saved):
+    path = PATH.with_name('alarm.json')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    words = lambda at: at.strftime('%H:%M') if at else 'off'
+    temp = path.with_suffix('.tmp')
+    temp.write_text(json.dumps({'time': words(saved['time']),
+                                'once': {day.isoformat(): words(at) for day, at in sorted(saved['once'].items())}},
+                               indent=1), encoding='utf-8')
+    temp.replace(path)
+
+
+def wake_time(day, saved=None):
+    """When the alarm rings on `day` (a date): a time, or None on a day without one."""
+    if REHEARSAL:
+        return datetime.time.fromisoformat(REHEARSAL) if day.weekday() in DAYS else None
+    saved = settings() if saved is None else saved
+    if day in saved['once']:
+        return saved['once'][day]
+    return saved['time'] if day.weekday() in DAYS else None
+
+
+def around(now):
+    """The alarm either side of `now` (a local datetime): the last one, the next one, and today's if today has one."""
+    saved, found = settings(), {'prev': None, 'next': None}
+    for step, key in ((-1, 'prev'), (1, 'next')):
+        for away in range(0, 9):
+            day = now.date() + datetime.timedelta(days=away * step)
+            at = wake_time(day, saved)
+            alarm = at and datetime.datetime.combine(day, at)
+            if alarm and (alarm > now if step > 0 else alarm <= now):
+                found[key] = alarm
+                break
+    today = wake_time(now.date(), saved)
+    found['today'] = datetime.datetime.combine(now.date(), today) if today else None
+    return found
+
+
+def _said(alarm):
+    return alarm.strftime('%A %b %d, %I:%M %p').replace(' 0', ' ')
+
+
+def plan(now=None):
+    """The alarms as they stand, in a sentence or two: the next one, and the weekday time if that differs."""
+    now = now or datetime.datetime.now()
+    saved, coming = settings(), around(now)['next']
+    usual = saved['time'].strftime('%I:%M %p').lstrip('0') if saved['time'] else None
+    lines = [f"Next alarm: {_said(coming)}." if coming else "No alarm in the next week."]
+    if coming and coming.date() in saved['once']:
+        lines.append(f"That is a one-day change; weekdays are otherwise {usual}." if usual else
+                     "That is a one-day alarm; there is no weekday alarm otherwise.")
+    elif not usual:
+        lines.append("The weekday alarm is switched off.")
+    skipped = sorted(day for day, at in saved['once'].items() if at is None and day >= now.date())
+    if skipped:
+        lines.append("No alarm on " + ", ".join(day.strftime('%A %b %d').replace(' 0', ' ') for day in skipped) + ".")
+    return ' '.join(lines)
+
+
+def set_alarm(time_of_day='', day='', off=False, now=None, api=None):
+    """Change the alarm and say what now stands. time_of_day: '06:00'. day: '' for every weekday from now on,
+    'next' for only the next time that hour comes round (with off: only the next alarm), or one date
+    'YYYY-MM-DD'. off: no alarm (for that day, or with day '' no weekday alarm at all). Raises ValueError on a
+    time or date it can't read."""
+    now = now or datetime.datetime.now()
+    saved = settings()
+    at = None if off else _clock(time_of_day)
+    if not off and at is None:
+        raise ValueError(f"I can't read {time_of_day!r} as a time. Give it as HH:MM, like 06:00.")
+    if not day:
+        saved['time'] = at
+    else:
+        if day == 'next':
+            coming = around(now)['next']
+            if off:
+                if not coming:
+                    raise ValueError('There is no alarm coming up to skip.')
+                target = coming.date()
+            else:
+                target = now.date() if datetime.datetime.combine(now.date(), at) > now else now.date() + datetime.timedelta(days=1)
+        else:
+            try:
+                target = datetime.date.fromisoformat(day)
+            except ValueError:
+                raise ValueError(f"I can't read {day!r} as a date. Give it as YYYY-MM-DD.") from None
+            if target < now.date():
+                raise ValueError(f'{target.isoformat()} has already passed.')
+        saved['once'][target] = at
+    saved['once'] = {d: t for d, t in saved['once'].items() if d >= now.date()   # past days, and changes that change nothing
+                     and t != (saved['time'] if d.weekday() in DAYS else None)}
+    _keep(saved)
+    try:
+        pc = sync_pc_wake(now, api)
+    except Exception as e:
+        pc = (f"But Home Assistant could not be told ({e}), so the PC may still be asleep at that time: it is "
+              "woken at the old time. Leave the PC awake, or try again.")
+    return f"Saved. {plan(now)} {pc}"
+
+
+def sync_pc_wake(now=None, api=None):
+    """Point Home Assistant's "wake the PC" automation at five minutes before each alarm of the coming week.
+    Called when the alarm changes, when Jarvis starts and after each alarm rings, so a one-day change is in
+    place for its day and gone again after it."""
+    if api is None:
+        import home_assistant
+        api = home_assistant._api
+    now = now or datetime.datetime.now()
+    saved, names, by_time = settings(), ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'), {}
+    for away in range(0, 8):
+        day = now.date() + datetime.timedelta(days=away)
+        at = wake_time(day, saved)
+        alarm = at and datetime.datetime.combine(day, at)
+        if alarm and alarm > now:
+            wake = alarm - datetime.timedelta(minutes=PC_WAKE_MINUTES)
+            days = by_time.setdefault(wake.strftime('%H:%M:00'), [])
+            if names[wake.weekday()] not in days:
+                days.append(names[wake.weekday()])
+    if not by_time:
+        return 'No alarm is coming up, so the PC wake-up in Home Assistant was left as it was.'
+    endpoint = '/api/config/automation/config/' + PC_WAKE_AUTOMATION
+    config = api('GET', endpoint)
+    triggers = [{'trigger': 'time', 'at': at, 'weekday': sorted(days, key=names.index)} for at, days in sorted(by_time.items())]
+    said = '; '.join(f"{t['at'][:5]} {', '.join(t['weekday'])}" for t in triggers)
+    if config.get('triggers') == triggers:
+        return f'Home Assistant already wakes the PC for it ({said}).'
+    config = dict(config, triggers=triggers, description=(
+        f'Five minutes before each Jarvis morning alarm of the coming week ({said}), so Jarvis (on the PC) is up '
+        'for it. Jarvis rewrites the times whenever the alarm changes (morning_wakeup.sync_pc_wake). Harmless if '
+        'the PC is already awake.'))
+    api('POST', endpoint, config)
+    if api('GET', endpoint).get('triggers') != triggers:
+        raise RuntimeError('the automation read back differently after saving')
+    return f'Home Assistant will wake the PC for it ({said}).'
+
+
 def keep_awake_window(now):
-    """From 6:30 until the late limit on alarm days: Windows woken over the network sleeps again in ~2 min."""
-    start = datetime.datetime.combine(now.date(), WAKE_AT)
-    return (now.weekday() in DAYS and
-            start - datetime.timedelta(minutes=10) <= now < start + datetime.timedelta(minutes=LATE_LIMIT_MINUTES))
+    """From ten minutes before the alarm until the late limit: Windows woken over the network sleeps again in ~2 min."""
+    at = wake_time(now.date())
+    if not at:
+        return False
+    start = datetime.datetime.combine(now.date(), at)
+    return start - datetime.timedelta(minutes=10) <= now < start + datetime.timedelta(minutes=LATE_LIMIT_MINUTES)
 
 
 def _stay_awake(on):
@@ -60,9 +239,10 @@ def _stay_awake(on):
 
 def due(now, last_day):
     """True when today's wake-up should fire now. `last_day` is the ISO date it last fired."""
-    if now.weekday() not in DAYS or last_day == now.date().isoformat():
+    at = wake_time(now.date())
+    if not at or last_day == now.date().isoformat():
         return False
-    start = datetime.datetime.combine(now.date(), WAKE_AT)
+    start = datetime.datetime.combine(now.date(), at)
     return start <= now < start + datetime.timedelta(minutes=LATE_LIMIT_MINUTES)
 
 
@@ -89,9 +269,9 @@ def nudge_prompt(n, now, bed=None):
 
 class Alarm:
     def __init__(self, put, read_state, call_service, briefing, idle_seconds=None, last_user_turn=None,
-                 clock=time.time, speaker_ready=None, bed_state=None):
+                 clock=time.time, speaker_ready=None, bed_state=None, after_ring=None):
         self.put, self.read_state, self.call_service = put, read_state, call_service
-        self.speaker_ready, self.bed_state = speaker_ready, bed_state
+        self.speaker_ready, self.bed_state, self.after_ring = speaker_ready, bed_state, after_ring
         self.briefing, self.idle_seconds = briefing, idle_seconds
         self.last_user_turn = last_user_turn or (lambda: 0.0)
         self.clock = clock
@@ -142,6 +322,8 @@ class Alarm:
         self.woke_at, self.followups, self.empty_since = now_ts, 0, None
         run['result'] = 'alarm and briefing queued'
         _save(self.saved)
+        if self.after_ring:   # a one-day change for today is done with: the PC's wake-up goes back to the usual
+            threading.Thread(target=self.after_ring, daemon=True, name='alarm-pc-wake').start()
         self.put({'label': 'Morning wake-up', 'alarm': 4, 'output': presence_greeting.SPEAKER,
                   'prompt': wake_prompt(now, briefing), 'after': lambda _: self.play_music()})
         return 'woke'
@@ -247,7 +429,7 @@ def start_music():
 def describe(state=None):
     """The routine and what happened on its last run, for self_check."""
     state = _load() if state is None else state
-    lines = [f"Morning alarm: {ROUTINE}"]
+    lines = [f"Morning alarm: {ROUTINE}", plan()]
     run = state.get('last_run')
     if run:
         parts = [f"{k} {v}" for k, v in run.items() if k != 'at']
@@ -257,9 +439,16 @@ def describe(state=None):
     return lines
 
 
+def _sync_quietly():
+    try:
+        print(f"(Alarm: {sync_pc_wake()})", flush=True)
+    except Exception as e:
+        print(f"(Alarm: the PC wake-up in Home Assistant could not be checked: {e})", flush=True)
+
+
 def _load():
     try:
-        saved = json.loads(PATH.read_text(encoding='utf-8'))
+        saved = json.loads(PATH.read_text(encoding='utf-8-sig'))
         return saved if isinstance(saved, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -288,7 +477,8 @@ def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None):
         idle = None
     alarm = Alarm(put, lambda entity: home_assistant._api('GET', f'/api/states/{entity}'),
                   lambda domain, service, data: home_assistant._api('POST', f'/api/services/{domain}/{service}', data),
-                  briefing, idle, last_user_turn, speaker_ready=speaker_ready, bed_state=bed_state)
+                  briefing, idle, last_user_turn, speaker_ready=speaker_ready, bed_state=bed_state,
+                  after_ring=_sync_quietly)
 
     def loop():
         awake = False
@@ -303,4 +493,5 @@ def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None):
                 pass
             time.sleep(10)
     threading.Thread(target=loop, daemon=True, name='morning-wakeup').start()
+    threading.Thread(target=_sync_quietly, daemon=True, name='alarm-pc-wake').start()
     return True

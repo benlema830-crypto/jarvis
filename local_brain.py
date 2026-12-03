@@ -31,7 +31,7 @@ NOT_CHAT = ("embed", "-agent")   # embedding models and the agent's long-context
 TOOLS = (
     "open_website", "show_search_results", "open_app", "list_apps", "find_files", "open_path",
     "look_at_screen", "look_at_room", "media_control", "set_volume", "system_status", "get_schedule", "get_weather",
-    "remember", "recall_memory", "update_memory", "set_reminder",
+    "remember", "recall_memory", "update_memory", "set_reminder", "set_alarm",
     "home_control", "home_status", "run_command", "read_file", "search_knowledge",
     "add_task", "list_tasks", "switch_model", "self_check",
     "workshop", "do_on_computer", "terminal_task", "terminal_status", "list_app_windows", "control_app_window",

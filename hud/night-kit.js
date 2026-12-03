@@ -302,10 +302,6 @@ function noise(x, y) {
   return lerp(lerp(hash2(xi, yi), hash2(xi + 1, yi), u), lerp(hash2(xi, yi + 1), hash2(xi + 1, yi + 1), u), v);
 }
 
-// The orb (shell-orb.js) asks the main page how much detail it may draw; here the night display answers.
-const orbBudget = { fps: 30, scale: 1, max: 900 };
-window.J = window.J || { graphics: { budget: () => orbBudget } };
-
 window.NightKit = { TAU, RAD, clamp, lerp, smooth, easeOut, easeInOut, wrap180, rng, plain, width, write, along, drawing, trace,
-  sun, sunTimes, RISE, ink, noise, orbBudget, GLYPHS };
+  sun, sunTimes, RISE, ink, noise, GLYPHS };
 })();

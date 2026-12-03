@@ -867,6 +867,26 @@ def set_reminder(message: str, minutes_from_now: float = 0, at: str = "", timer:
 
 
 @beta_tool(eager_input_streaming=True)
+def set_alarm(time: str = "", day: str = "", off: bool = False) -> str:
+    """Change the morning alarm (the whole wake-up routine: lights, tone, briefing, music). The PC's wake-up and
+    the night display follow. Returns the alarms as they now stand; with no arguments it only reports them.
+
+    Args:
+        time: The new time as "HH:MM" (24-hour), e.g. "06:00". Leave empty with off.
+        day: "" changes every weekday from now on ("make my alarm 6", "change my alarm to 6:30").
+            "next" changes one morning only, the next time that hour comes round ("wake me at 6 tomorrow",
+            "alarm at 5:30 just for tomorrow"); with off it skips only the next alarm ("no alarm tomorrow").
+            "YYYY-MM-DD" changes that one date, weekend days included. If they don't say whether a new time
+            is for one day or for good, ask.
+        off: True for no alarm: on that day, or with day "" no weekday alarm at all.
+    """
+    import morning_wakeup
+    if not time and not off:
+        return morning_wakeup.plan()
+    return morning_wakeup.set_alarm(time, day, off)
+
+
+@beta_tool(eager_input_streaming=True)
 def list_reminders() -> str:
     """List pending reminders and timers."""
     items = reminders.pending()
@@ -2183,7 +2203,7 @@ def response_style(settings: str = '{}') -> str:
 TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, open_app, list_apps, find_files, open_path, read_clipboard,
          look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
-         performance_report, set_reminder, list_reminders, cancel_reminder,
+         performance_report, set_reminder, list_reminders, cancel_reminder, set_alarm,
          switch_voice, audio_output, do_on_computer, agent_status, stop_agent, terminal_task,
          terminal_status, stop_terminal_task, open_agent_session, send_agent_task, message_agent,
          agent_session_status, list_agent_sessions, stop_agent_session, parallel_agents, parallel_status, move_app_window, list_app_windows,

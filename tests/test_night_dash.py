@@ -1,4 +1,4 @@
-"""The night display's data: when the laptop shows it, the alarm either side of now, what finished overnight,
+"""The night display's data: when the laptop shows it, the alarm either side of now,
 which launch is next, and that a slow source never holds the page up."""
 import datetime
 import os
@@ -13,6 +13,18 @@ import night_dash  # noqa: E402
 
 def at(text):
     return datetime.datetime.fromisoformat(text)
+
+
+def setUpModule():
+    """The alarm as it comes: 6:40 on weekdays, not whatever the owner has it set to today."""
+    import tempfile
+    from pathlib import Path
+    import morning_wakeup
+    folder = tempfile.TemporaryDirectory()
+    patcher = mock.patch.object(morning_wakeup, "PATH", Path(folder.name) / "wake.json")
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+    unittest.addModuleCleanup(folder.cleanup)
 
 
 class ModeTest(unittest.TestCase):
@@ -75,27 +87,13 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(datetime.datetime.fromtimestamp(found["prev"]), at("2026-12-04T06:40"))
 
 
-class JobsTest(unittest.TestCase):
-    def test_counts_what_finished_since_the_evening(self):
-        now = at("2026-12-03T06:50").timestamp()
-        evening = at("2026-12-02T20:00").timestamp()
-        saved = {"away_jobs.json": {"jobs": [
-                    {"status": "done", "finished": evening + 3600}, {"status": "partial", "finished": str(evening + 7200)},
-                    {"status": "failed", "finished": evening + 100}, {"status": "done", "finished": evening - 5},
-                    {"status": "running"}, {"status": "queued"}]},
-                 "agent_sessions.json": {"sessions": {
-                    "a": {"task": "x", "status": "completed", "updated_at": evening + 50},
-                    "b": {"task": "x", "status": "running", "updated_at": evening + 50},
-                    "c": {"task": "", "status": "completed", "updated_at": evening + 50},      # never given a task
-                    "d": {"task": "x", "status": "completed", "updated_at": evening - 50}}}}
-        found = night_dash.jobs(now, read=lambda name: saved[name])
-        self.assertEqual((found["done"], found["failed"], found["running"]), (3, 1, 3))
-        self.assertEqual(found["since"], evening)
-
-    def test_missing_or_broken_files_count_as_nothing(self):
-        found = night_dash.jobs(at("2026-12-03T22:00").timestamp(), read=lambda name: {})
-        self.assertEqual((found["done"], found["failed"], found["running"]), (0, 0, 0))
-        self.assertEqual(found["since"], at("2026-12-03T20:00").timestamp())
+    def test_the_time_the_owner_asked_for(self):
+        import morning_wakeup
+        self.addCleanup(lambda: morning_wakeup.PATH.with_name("alarm.json").unlink())
+        morning_wakeup.set_alarm("06:00", "next", now=at("2026-12-02T23:40"), api=lambda *_: {})
+        found = night_dash.wake(at("2026-12-03T02:10"))
+        self.assertEqual(datetime.datetime.fromtimestamp(found["next"]), at("2026-12-03T06:00"))
+        self.assertEqual(found["today"], at("2026-12-03T06:00"))
 
 
 class LaunchTest(unittest.TestCase):
@@ -181,21 +179,21 @@ class SnapshotTest(unittest.TestCase):
              mock.patch.object(night_dash, "LAUNCH", mock.Mock(get=lambda now=None: None)), \
              mock.patch.object(night_dash, "ISS", mock.Mock(get=lambda now=None: None)), \
              mock.patch.object(night_dash, "ROOM_STATE", mock.Mock(get=lambda now=None: None)), \
-             mock.patch.object(night_dash, "MODE", night_dash.Mode()), \
-             mock.patch.object(night_dash, "jobs", lambda now: {"done": 0, "failed": 0, "running": 0, "since": 0}):
+             mock.patch.object(night_dash, "MODE", night_dash.Mode()):
             found = night_dash.snapshot(at("2026-12-03T02:10").timestamp())
-        self.assertEqual(set(found), {"now", "utc_offset", "place", "weather", "launch", "iss", "room", "wake", "jobs", "night"})
+        self.assertEqual(set(found), {"now", "utc_offset", "place", "weather", "launch", "iss", "room", "wake", "night"})
         self.assertEqual(found["room"], {"occupied": None, "lights": None})
         self.assertTrue(found["night"])                 # 2 AM, Home Assistant silent: by the clock
         self.assertEqual(datetime.datetime.fromtimestamp(found["wake"]["next"]), at("2026-12-03T06:40"))
 
     def test_the_page_and_its_data_are_served(self):
         import brain
-        for route in ("/night", "/night.css", "/night.js", "/night-kit.js", "/night-land.js", "/night-clocks.js", "/shell-orb.js"):
+        for route in ("/night", "/night.css", "/night.js", "/night-kit.js", "/night-land.js", "/night-clocks.js"):
             self.assertTrue((brain.ROOT / "hud" / brain.ASSETS[route][0]).is_file(), route)
         page = (brain.ROOT / "hud" / "night.html").read_text(encoding="utf-8")
-        for script in ("/night-land.js", "/night-kit.js", "/shell-orb.js", "/night-clocks.js", "/night.js"):
+        for script in ("/night-land.js", "/night-kit.js", "/night-clocks.js", "/night.js"):
             self.assertIn(f'src="{script}"', page)
+        self.assertNotIn("shell-orb", page)             # the orb is not part of the night display
 
 
 if __name__ == "__main__":

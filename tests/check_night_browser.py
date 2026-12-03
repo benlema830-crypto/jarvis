@@ -14,16 +14,15 @@ import json
 import math
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {"/night": ("night.html", "text/html"), "/night.css": ("night.css", "text/css"),
          "/night.js": ("night.js", "text/javascript"), "/night-kit.js": ("night-kit.js", "text/javascript"),
-         "/night-land.js": ("night-land.js", "text/javascript"), "/shell-orb.js": ("shell-orb.js", "text/javascript"),
+         "/night-land.js": ("night-land.js", "text/javascript"),
          "/night-clocks.js": ("night-clocks.js", "text/javascript")}
-PLATES = ("clock", "horizon", "weather", "orb", "launch", "station")
+PLATES = ("clock", "horizon", "weather", "launch", "station")
 FACES = ("stars", "drums", "dial", "sand", "words", "tunnel", "blinds")     # the looks the clock takes in turn
 SKIES = {"snow": (73, "snow", 0.6, 0.0), "rain": (63, "rain", 0.0, 3.2), "clear": (0, "clear skies", 0.0, 0.0),
          "storm": (95, "thunderstorms", 0.0, 6.0), "fog": (45, "foggy", 0.0, 0.0)}
@@ -40,7 +39,7 @@ def station_track(start):
     return track
 
 
-def night_data(now, sky="snow", occupied=True, jobs=(3, 0, 1)):
+def night_data(now, sky="snow", occupied=True):
     local = datetime.datetime.fromtimestamp(now)
     wake = datetime.datetime.combine(local.date(), datetime.time(6, 40))
     code, words, snow, rain = SKIES[sky]
@@ -55,7 +54,7 @@ def night_data(now, sky="snow", occupied=True, jobs=(3, 0, 1)):
             "iss": {"track": station_track(now)}, "room": {"occupied": occupied, "lights": False},
             "wake": {"prev": (wake - datetime.timedelta(days=1)).timestamp() if wake > local else wake.timestamp(),
                      "next": wake.timestamp() if wake > local else (wake + datetime.timedelta(days=1)).timestamp()},
-            "jobs": {"done": jobs[0], "failed": jobs[1], "running": jobs[2], "since": now - 6 * 3600}, "night": True}
+            "night": True}
 
 
 def serve(state):
@@ -72,25 +71,6 @@ def serve(state):
                 body, kind = json.dumps(night_data(state["now"], state["sky"], state["occupied"])).encode(), "application/json"
             elif route == "/ui-version":
                 body, kind = b'{"version": "check"}', "application/json"
-            elif route == "/events":
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.end_headers()
-                mine = []                       # every open page gets every event, as with the real stream
-                state["streams"].append(mine)
-                try:
-                    self.wfile.write(b'data: {"type": "hello", "state": "standby", "history": []}\n\n')
-                    self.wfile.flush()
-                    while not state["done"]:
-                        while mine:
-                            self.wfile.write(f"data: {json.dumps(mine.pop(0))}\n\n".encode())
-                            self.wfile.flush()
-                        time.sleep(.1)
-                except OSError:
-                    pass
-                finally:
-                    state["streams"].remove(mine)
-                return
             else:
                 return self.send_error(404)
             self.send_response(200)
@@ -121,12 +101,7 @@ def main():
     args = parser.parse_args()
     from playwright.sync_api import sync_playwright
     width, height = map(int, args.size.split("x"))
-    state = {"now": datetime.datetime.fromisoformat(args.at).timestamp(), "sky": args.weather, "occupied": True,
-             "streams": [], "done": False}
-
-    def say(*events):
-        for stream in state["streams"]:
-            stream.extend(events)
+    state = {"now": datetime.datetime.fromisoformat(args.at).timestamp(), "sky": args.weather, "occupied": True}
     server = serve(state)
     base = f"http://127.0.0.1:{server.server_address[1]}"
     problems = []
@@ -153,14 +128,9 @@ def main():
                 Path(args.shots).mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(Path(args.shots) / f"{name}.png"))
         if not args.only and not args.face:
-            # He speaks: the orb takes the screen from whatever was on it. The room empties: the screen goes black.
+            # The room empties: the screen goes black.
             page.goto(f"{base}/night?stay&at={args.at}")
             page.wait_for_function("window.nightDisplay && window.nightDisplay.data.weather")
-            say({"type": "state", "state": "speaking"}, {"type": "level", "v": .2})
-            page.wait_for_timeout(2500)
-            if page.evaluate("window.nightDisplay.stage.plate.id") != "orb":
-                problems.append("Jarvis spoke and the orb did not take the screen")
-            say({"type": "state", "state": "standby"})
             state["occupied"] = False
             page.wait_for_timeout(1000)
             page.evaluate("fetch('/night-data').then(r => r.json()).then(d => Object.assign(window.nightDisplay.data.room, d.room))")
@@ -168,7 +138,6 @@ def main():
             if page.evaluate(LIT) != 0:
                 problems.append("the room is empty and the screen is not black")
         browser.close()
-    state["done"] = True
     server.shutdown()
     print("PASS" if not problems else "FAIL\n" + "\n".join(dict.fromkeys(problems)))
     return 1 if problems else 0

@@ -10,15 +10,13 @@ background and kept, so a slow or dead source never holds the page up and only l
     iss      the space station's ground track for the next hour and a half (wheretheiss.at): time, latitude,
              longitude, miles up, miles an hour
     room     Home Assistant: is anyone in the bedroom, and are its lights on
-    wake     the weekday alarm (morning_wakeup): the last one and the next one
-    jobs     away jobs and agents that finished since the evening, and what is still running
+    wake     the morning alarm as it is set now (morning_wakeup): the last one and the next one
     night    should the laptop be showing the night display rather than the agent board (Mode below)
 
 Nothing sent to the outside services names the owner: a latitude and longitude to the forecast, nothing at all to
 the other two.
 """
 import datetime
-import json
 import os
 import threading
 import time
@@ -213,65 +211,13 @@ def _room():
 # ---------- the alarm ----------
 
 def wake(now):
-    """The weekday alarm either side of `now` (a local datetime): {"prev", "next"} as timestamps, plus today's
-    alarm as a datetime under "today" when today is an alarm day."""
+    """The alarm either side of `now` (a local datetime): {"prev", "next"} as timestamps, plus today's alarm as a
+    datetime under "today" when today has one. Read from the saved setting each time, so a change the owner
+    asks Jarvis for shows on the display within seconds."""
     import morning_wakeup
-    days, at = morning_wakeup.DAYS, morning_wakeup.WAKE_AT
-
-    def find(step):
-        for back in range(0, 8):
-            day = now.date() + datetime.timedelta(days=back * step)
-            alarm = datetime.datetime.combine(day, at)
-            if day.weekday() in days and (alarm > now if step > 0 else alarm <= now):
-                return alarm
-        return None
-    before, after = find(-1), find(1)
-    today = datetime.datetime.combine(now.date(), at) if now.weekday() in days else None
-    return {"prev": before.timestamp() if before else None, "next": after.timestamp() if after else None,
-            "today": today}
-
-
-# ---------- what finished while they slept ----------
-
-def _read(name):
-    try:
-        return json.loads((ROOT / "data" / name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def jobs(now, read=_read):
-    """Away jobs and agents since the evening began: how many finished, how many didn't, how many still run."""
-    local = datetime.datetime.fromtimestamp(now)
-    evening = datetime.datetime.combine(local.date(), EVENING)
-    if local.time() < datetime.time(12, 0):
-        evening -= datetime.timedelta(days=1)
-    since = evening.timestamp()
-    done = failed = running = 0
-
-    def number(value):
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return 0.0
-    saved = read("away_jobs.json")
-    for job in (saved.get("jobs") if isinstance(saved, dict) else None) or []:
-        status = job.get("status")
-        if status in ("queued", "running"):
-            running += 1
-        elif number(job.get("finished")) >= since:
-            done, failed = done + (status in ("done", "partial")), failed + (status in ("failed", "blocked"))
-    saved = read("agent_sessions.json")
-    sessions = saved.get("sessions") if isinstance(saved, dict) else None
-    for session in (sessions.values() if isinstance(sessions, dict) else sessions or []):
-        if not isinstance(session, dict) or not session.get("task"):
-            continue
-        status = session.get("status")
-        if status in ("running", "waiting"):
-            running += 1
-        elif number(session.get("updated_at")) >= since:
-            done, failed = done + (status == "completed"), failed + (status == "failed")
-    return {"done": done, "failed": failed, "running": running, "since": since}
+    found = morning_wakeup.around(now)
+    return {"prev": found["prev"].timestamp() if found["prev"] else None,
+            "next": found["next"].timestamp() if found["next"] else None, "today": found["today"]}
 
 
 # ---------- night display or agent board ----------
@@ -327,5 +273,5 @@ def snapshot(now=None):
     return {"now": now, "utc_offset": local.astimezone().utcoffset().total_seconds(),
             "place": {key: place[key] for key in ("lat", "lon", "city")} if place else None,
             "weather": WEATHER.get(now), "launch": LAUNCH.get(now), "iss": ISS.get(now), "room": room,
-            "wake": {"prev": alarm["prev"], "next": alarm["next"]}, "jobs": jobs(now),
+            "wake": {"prev": alarm["prev"], "next": alarm["next"]},
             "night": MODE.decide(local, room.get("lights"), alarm["today"])}
