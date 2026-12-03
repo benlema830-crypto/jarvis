@@ -1,4 +1,4 @@
-"""Weekday wake-up, 6:40 unless the owner asked for another time: an alarm tone on the bedroom speaker, then
+"""Weekday wake-up, 6:00 unless the owner asked for another time: an alarm tone on the bedroom speaker, then
 Jarvis's morning briefing.
 
 The time lives in data/alarm.json: the weekday time, and changes for single days (another time, or no alarm).
@@ -9,7 +9,7 @@ The routine, in order (ROUTINE below is the summary Jarvis gives when asked):
   1. Five minutes before, Home Assistant wakes the PC over Wi-Fi (automation "Jarvis: wake the PC for the
      morning alarm", only when the owner's phone is home).
   2. At the alarm the box fan goes off and the bedroom lights (ceiling group + lamp) come on. On weekdays from
-     6:40 to 7:10 the presence automations leave them that way (scripts/bedroom_morning_window.py; that window
+     6:00 to 7:10 the presence automations leave them that way (scripts/bedroom_morning_window.py; that window
      is fixed in Home Assistant and does not move with the alarm).
   3. Jarvis reconnects the Bose (sleep drops Bluetooth) and makes it the Windows default output, starting in
      the minutes before the alarm so the speaker is already up when it rings (prepare). The alarm tone and the
@@ -35,7 +35,7 @@ from pathlib import Path
 
 import presence_greeting
 
-STANDING = datetime.time(6, 40)  # the weekday alarm until the owner asks for another time
+STANDING = datetime.time(6, 0)   # the weekday alarm until the owner asks for another time (6:40 until 2026-12-03)
 REHEARSAL = os.getenv('JARVIS_WAKE_AT')  # a rehearsal: ring at this time today, whatever is saved
 DAYS = range(0, 5)               # Monday-Friday
 PC_WAKE_MINUTES = 5              # Home Assistant wakes the PC this long before the alarm
@@ -52,7 +52,7 @@ LEFT_ROOM_SECONDS = 120          # the room empty this long counts as up
 FAN = 'fan.bedroom_fan'
 LIGHTS = ['light.ceiling_light', 'light.bedroom_lamp']
 PHONE = 'mobile_app_jarvis'      # Home Assistant notify service for the owner's iPhone
-ROUTINE = ("Weekdays (Mon-Fri), at 6:40 unless the owner asked for another time (set_alarm changes the time, moves "
+ROUTINE = ("Weekdays (Mon-Fri), at 6:00 unless the owner asked for another time (set_alarm changes the time, moves "
            "one day or skips one): Home Assistant wakes the PC five minutes before if the phone is home; then the fan "
            "turns off, the bedroom lights turn on, Jarvis reconnects the "
            "Bose speaker, an alarm tone and the morning briefing play on it (iPhone alert if the Bose can't be "

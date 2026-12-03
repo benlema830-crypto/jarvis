@@ -18,6 +18,7 @@ class AlarmTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
+        Path(self.tmp.name, 'alarm.json').write_text('{"time": "06:40"}', encoding='utf-8')   # these mornings were 6:40
         self.now = THURSDAY_640
         self.queued, self.services = [], []
         self.states = {pg.PERSON: {'state': 'home'}, pg.SENSOR: {'state': 'on'}}
@@ -84,7 +85,7 @@ class AlarmTest(unittest.TestCase):
         self.assertEqual(len(self.queued), 1)
         text = '\n'.join(mw.describe())
         self.assertIn('lights failed: Ceiling Light unavailable', text)
-        self.assertIn('Weekdays (Mon-Fri), at 6:40 unless', text)
+        self.assertIn('Weekdays (Mon-Fri), at 6:00 unless', text)
         self.assertIn('Next alarm:', text)
 
     def test_not_home_is_recorded_and_nothing_happens(self):
@@ -257,7 +258,7 @@ class MusicTest(unittest.TestCase):
 
 
 class MorningWindowTest(unittest.TestCase):
-    """Presence automations must not undo the alarm: no fan on, no lights off, 6:40-7:10 on weekdays."""
+    """Presence automations must not undo the alarm: no fan on, no lights off, 6:00-7:10 on weekdays."""
 
     @classmethod
     def setUpClass(cls):
@@ -289,6 +290,20 @@ class MorningWindowTest(unittest.TestCase):
         self.assertIn(self.script.LIGHTS_RECHECK, after['triggers'])
         self.assertEqual(self.script.lights_config(after), after)
 
+    def test_the_640_window_already_in_home_assistant_is_replaced_not_doubled(self):
+        old = self.automation(self.script.LIGHTS_ID, 'empty', 'light.turn_off')
+        old['actions'][0]['choose'][1]['conditions'].append(self.script.OLD_WINDOWS[0])
+        old['description'] = ("x Weekdays 06:40-07:10 presence never turns the lights off, so a sleeper the sensor "
+                              "misses keeps the alarm's lights; 07:10 rechecks three clear minutes. y")
+        after = self.script.lights_config(old)
+        conditions = after['actions'][0]['choose'][1]['conditions']
+        self.assertEqual(self.script.WINDOW['after'], '06:00:00')
+        self.assertEqual([c for c in conditions if c.get('condition') == 'not'], [self.script.OUTSIDE_WINDOW])
+        self.assertNotIn('06:40', after['description'])
+        self.assertEqual(after['description'].count('06:00-07:10'), 1)      # its own later wording is kept, said once
+        self.assertIn('three clear minutes', after['description'])
+        self.assertEqual(self.script.lights_config(after), after)
+
     def test_recheck_lands_just_outside_the_window_so_it_can_act(self):
         self.assertEqual(self.script.LIGHTS_RECHECK['at'], self.script.WINDOW['before'])  # "before" excludes it
 
@@ -309,6 +324,7 @@ class SettingTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
+        Path(self.tmp.name, 'alarm.json').write_text('{"time": "06:40"}', encoding='utf-8')   # these mornings were 6:40
         self.home = {'id': mw.PC_WAKE_AUTOMATION, 'actions': [{'action': 'script.wake_pc'}],
                      'triggers': [{'trigger': 'time', 'at': '06:35:00', 'weekday': ['mon', 'tue', 'wed', 'thu', 'fri']}]}
         self.night = datetime.datetime(2026, 12, 2, 23, 40)
@@ -322,9 +338,11 @@ class SettingTest(unittest.TestCase):
     def wakes(self):
         return [(t['at'], t['weekday']) for t in self.home['triggers']]
 
-    def test_untouched_it_is_640_on_weekdays(self):
-        self.assertEqual(mw.wake_time(datetime.date(2026, 12, 3)), datetime.time(6, 40))
+    def test_untouched_it_is_six_on_weekdays(self):
+        Path(self.tmp.name, 'alarm.json').unlink()                # nothing saved: the alarm as it comes
+        self.assertEqual(mw.wake_time(datetime.date(2026, 12, 3)), datetime.time(6, 0))
         self.assertIsNone(mw.wake_time(datetime.date(2026, 12, 5)))
+        self.assertIn('will wake the PC for it (05:55 mon, tue, wed, thu, fri)', mw.sync_pc_wake(self.night, self.api))
         self.assertIn('already wakes the PC', mw.sync_pc_wake(self.night, self.api))
 
     def test_one_morning_at_six(self):

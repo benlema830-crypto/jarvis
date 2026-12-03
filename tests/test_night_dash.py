@@ -23,6 +23,7 @@ def setUpModule():
     folder = tempfile.TemporaryDirectory()
     patcher = mock.patch.object(morning_wakeup, "PATH", Path(folder.name) / "wake.json")
     patcher.start()
+    Path(folder.name, "alarm.json").write_text('{"time": "06:40"}', encoding="utf-8")   # these were written at 6:40
     unittest.addModuleCleanup(patcher.stop)
     unittest.addModuleCleanup(folder.cleanup)
 
@@ -89,7 +90,7 @@ class WakeTest(unittest.TestCase):
 
     def test_the_time_the_owner_asked_for(self):
         import morning_wakeup
-        self.addCleanup(lambda: morning_wakeup.PATH.with_name("alarm.json").unlink())
+        self.addCleanup(lambda: morning_wakeup.PATH.with_name("alarm.json").write_text('{"time": "06:40"}', encoding="utf-8"))
         morning_wakeup.set_alarm("06:00", "next", now=at("2026-12-02T23:40"), api=lambda *_: {})
         found = night_dash.wake(at("2026-12-03T02:10"))
         self.assertEqual(datetime.datetime.fromtimestamp(found["next"]), at("2026-12-03T06:00"))

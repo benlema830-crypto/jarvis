@@ -1,9 +1,12 @@
-"""Keep the bedroom's presence automations from fighting the weekday alarm (6:40-7:10).
+"""Keep the bedroom's presence automations from fighting the weekday alarm (6:00-7:10).
 
 The presence sensor flickers on and off while the owner sleeps. Without this, each flicker after 6:40 turns
 the fan on (the 6:40 recheck has just cleared the manual-off hold), and five quiet minutes turn the alarm's
 lights off. Inside the window: presence never turns the fan on and never turns the lights off. A 7:10 check
 then turns the lights off if the room has really been empty. Voice and manual control work as usual.
+
+The window opened at 6:40 while that was the alarm; since 2026-12-03 the alarm is 6:00 and the window opens
+then. It still runs to 7:10, so an alarm moved back to 6:40 is covered too. Applying replaces the old window.
 
 Default: preview only. --apply backs up both automations, saves, reloads and reads them back.
 """
@@ -17,12 +20,13 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 FAN_ID = 'bedroom_fan_on_when_back'
 LIGHTS_ID = 'bedroom_lights_presence'
-WINDOW = {'condition': 'time', 'after': '06:40:00', 'before': '07:10:00',
+WINDOW = {'condition': 'time', 'after': '06:00:00', 'before': '07:10:00',
           'weekday': ['mon', 'tue', 'wed', 'thu', 'fri']}
 OUTSIDE_WINDOW = {'condition': 'not', 'conditions': [WINDOW]}
+OLD_WINDOWS = [{'condition': 'not', 'conditions': [dict(WINDOW, after='06:40:00')]}]   # replaced when applied
 LIGHTS_RECHECK = {'trigger': 'time', 'at': '07:10:00', 'id': 'empty'}
-FAN_NOTE = ' Weekdays 06:40-07:10 presence never turns the fan on, so the morning alarm stays fan-free.'
-LIGHTS_NOTE = (' Weekdays 06:40-07:10 presence never turns the lights off, so a sleeper the sensor misses keeps the '
+FAN_NOTE = ' Weekdays 06:00-07:10 presence never turns the fan on, so the morning alarm stays fan-free.'
+LIGHTS_NOTE = (' Weekdays 06:00-07:10 presence never turns the lights off, so a sleeper the sensor misses keeps the '
                "alarm's lights; 07:10 rechecks five clear minutes.")
 
 
@@ -37,13 +41,16 @@ def _branch(config, trigger_id, action):
 
 
 def _guard(branch):
+    branch['conditions'][:] = [c for c in branch['conditions'] if c not in OLD_WINDOWS]
     if OUTSIDE_WINDOW not in branch['conditions']:
         branch['conditions'].append(deepcopy(OUTSIDE_WINDOW))
 
 
 def _note(config, note):
-    if note not in config.get('description', ''):
-        config['description'] = config.get('description', '') + note
+    """Say it once in the description. A note already there keeps its wording (a later script changed "five
+    clear minutes" to three); only its old opening time is corrected."""
+    said = config.get('description', '').replace('Weekdays 06:40-07:10 presence', 'Weekdays 06:00-07:10 presence')
+    config['description'] = said if note.split(',')[0] in said else said + note
 
 
 def fan_config(original):
