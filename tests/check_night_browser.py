@@ -21,8 +21,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {"/night": ("night.html", "text/html"), "/night.css": ("night.css", "text/css"),
          "/night.js": ("night.js", "text/javascript"), "/night-kit.js": ("night-kit.js", "text/javascript"),
-         "/night-land.js": ("night-land.js", "text/javascript"), "/shell-orb.js": ("shell-orb.js", "text/javascript")}
+         "/night-land.js": ("night-land.js", "text/javascript"), "/shell-orb.js": ("shell-orb.js", "text/javascript"),
+         "/night-clocks.js": ("night-clocks.js", "text/javascript")}
 PLATES = ("clock", "horizon", "weather", "orb", "launch", "station")
+FACES = ("stars", "drums", "dial", "sand", "words", "tunnel", "blinds")     # the looks the clock takes in turn
 SKIES = {"snow": (73, "snow", 0.6, 0.0), "rain": (63, "rain", 0.0, 3.2), "clear": (0, "clear skies", 0.0, 0.0),
          "storm": (95, "thunderstorms", 0.0, 6.0), "fog": (45, "foggy", 0.0, 0.0)}
 
@@ -115,6 +117,7 @@ def main():
     parser.add_argument("--size", default="1600x900")
     parser.add_argument("--wait", type=float, default=7.0)
     parser.add_argument("--only")
+    parser.add_argument("--face", choices=FACES, help="only this face of the clock")
     args = parser.parse_args()
     from playwright.sync_api import sync_playwright
     width, height = map(int, args.size.split("x"))
@@ -133,18 +136,23 @@ def main():
         page.on("pageerror", lambda error: problems.append(f"script error: {error}"))
         page.on("console", lambda message: problems.append(f"console {message.type}: {message.text}")
                 if message.type == "error" and "404" not in message.text else None)
-        for plate in ([args.only] if args.only else PLATES):
-            page.goto(f"{base}/night?plate={plate}&at={args.at}")
+        views = [("clock", args.face)] if args.face else [(args.only, None)] if args.only else \
+            [(plate, None) for plate in PLATES] + [("clock", face) for face in FACES[1:]]
+        for plate, face in views:
+            name = f"clock-{face}" if face else plate
+            page.goto(f"{base}/night?plate={plate}&at={args.at}" + (f"&face={face}" if face else ""))
             page.wait_for_function("window.nightDisplay && window.nightDisplay.data.weather")
             page.wait_for_timeout(int(args.wait * 1000))
             if page.evaluate("window.nightDisplay.stage.plate.id") != plate:
-                problems.append(f"{plate}: the page is showing {page.evaluate('window.nightDisplay.stage.plate.id')}")
+                problems.append(f"{name}: the page is showing {page.evaluate('window.nightDisplay.stage.plate.id')}")
+            if face and page.evaluate("window.nightDisplay.face") != face:
+                problems.append(f"{name}: the clock is wearing {page.evaluate('window.nightDisplay.face')}")
             if page.evaluate(LIT) < 40:
-                problems.append(f"{plate}: almost nothing is drawn")
+                problems.append(f"{name}: almost nothing is drawn")
             if args.shots:
                 Path(args.shots).mkdir(parents=True, exist_ok=True)
-                page.screenshot(path=str(Path(args.shots) / f"{plate}.png"))
-        if not args.only:
+                page.screenshot(path=str(Path(args.shots) / f"{name}.png"))
+        if not args.only and not args.face:
             # He speaks: the orb takes the screen from whatever was on it. The room empties: the screen goes black.
             page.goto(f"{base}/night?stay&at={args.at}")
             page.wait_for_function("window.nightDisplay && window.nightDisplay.data.weather")

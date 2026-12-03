@@ -1,8 +1,8 @@
 /* The night display: what the laptop on the shelf shows after dark. Reads /night-data (night_dash.py) and the live
    event stream; it shows, it never controls. Drawn on one canvas in a 1600 x 900 stage scaled to the screen.
 
-   One slow sky of stars is always there. Every half minute or so the stars pull together into the time, hold, and
-   let go; between those a plate takes the screen:
+   One slow sky of stars is always there. Every half minute or so the time takes the screen, each time with a
+   different face (night-clocks.js: stars, drums, a dial, sand, words, a tunnel, blinds); between those, a plate:
      horizon   the night as a valley under the horizon line, the sun rolling along it towards sunrise and the alarm
      weather   the wind as it really blows, what is really falling, the temperature
      orb       Jarvis, breathing slowly, and what finished overnight; he takes the screen whenever he is talking
@@ -11,7 +11,7 @@
    The ink is red at night and warms to amber towards sunrise and in the twenty minutes before the alarm. When the
    room is empty the screen goes black. A click goes back to the agent board.
    Address-bar switches for trying it: ?stay (don't return to the board in daytime), ?plate=weather (hold one plate),
-   ?at=2026-12-03T06:25 (pretend it is that time). */
+   ?plate=clock&face=sand (hold one face of the clock), ?at=2026-12-03T06:25 (pretend it is that time). */
 'use strict';
 (() => {
 const K = window.NightKit, { TAU, RAD, clamp, lerp, smooth, easeOut, easeInOut, ink } = K;
@@ -111,7 +111,7 @@ function seedSky() {
     const mag = Math.pow(rand(), 3.2);
     sky.stars.push({ a: rand() * TAU, r: Math.sqrt(rand()) * far, mag, size: .8 + 2.1 * mag, glow: .4 + .6 * mag, ph: rand() * TAU, sp: .6 + rand() * 1.8, x: 0, y: 0, seen: false, pull: null });
   }
-  if (old.length) clockPlate.shown = '';   // the screen changed size mid-clock: form it again
+  if (old.length) FACES.stars.reform();   // the screen changed size mid-clock: form it again
 }
 function placeStars(dt) {
   sky.rot += dt * TURN;
@@ -212,24 +212,18 @@ function span(seconds, size, unit = .46) {   // 18720 -> 5H 12M, the units set s
 }
 const hourWords = ms => { const w = wall(ms); return `${(w.h + 11) % 12 + 1}:${two(w.m)}`; };
 
-/* ---------- The time, in stars ---------- */
+/* ---------- The time: a different face each time it comes round (night-clocks.js) ---------- */
+const FACES = window.NightClocks({ ctx, words, line, halo, inked, wall, calm, gather, releaseAll, LET_GO, DAYS, MONTHS, clockWords,
+  local: ms => ms + utcOffset * 1000, view: () => view });
+const FACE_ORDER = ['stars', 'drums', 'dial', 'sand', 'words', 'tunnel', 'blinds'];
 const clockPlate = {
-  id: 'clock', dur: 11, shown: '', formed: 0, gone: false, stars: .8,
+  id: 'clock', dur: 11, stars: .8, face: FACES.stars, turn: 0,
   ready: () => true,
-  enter() { this.shown = ''; this.gone = false; },
-  draw(life, left, ms) {
-    const text = clockWords(ms), leaving = left < LET_GO + .2, size = 380, base = 600;
-    if (text !== this.shown && !leaving) {
-      this.formed = this.shown ? life - 1.2 : life; this.shown = text;
-      if (!calm) gather(K.along(text, 800, base, size, 21, { align: 'center' }));
-    }
-    if (leaving && !this.gone) { this.gone = true; releaseAll(); }
-    const since = life - this.formed, out = smooth(left / 1.5);
-    // Once the stars are in place the figure is drawn through them, the way a star chart joins a constellation.
-    words(this.shown, 800, base, size, { align: 'center', weight: calm ? .05 : .03, a: (calm ? .9 : .66) * out, p: calm ? 1 : inked(since, 1.7, 1.9) });
-    const w = wall(ms);
-    words(`${DAYS[w.day]} · ${MONTHS[w.month]} ${w.date}`, 800, 776, 42, { align: 'center', weight: .095, a: .78 * out, p: inked(life, 2.2, 1.8) });
+  enter() {
+    this.face = FACES[params.get('face')] || FACES[FACE_ORDER[this.turn++ % FACE_ORDER.length]];
+    this.dur = this.face.dur; this.stars = this.face.stars; this.face.enter();
   },
+  draw(...args) { this.face.draw(...args); },
 };
 
 /* ---------- The night as a valley: the sun below the horizon, on its way to sunrise ---------- */
@@ -584,7 +578,7 @@ const ORDER = ['horizon', 'weather', 'orb', 'launch', 'station'];
 const stageNow = { plate: clockPlate, since: 0, dur: clockPlate.dur, next: 0, held: 0 };
 function take(plate, t) {
   if (plate !== clockPlate) releaseAll();   // however the clock was left, its stars go home
-  stageNow.plate = plate; stageNow.since = t; stageNow.dur = plate.dur; plate.enter(); sky.wanted = plate.stars;
+  stageNow.plate = plate; stageNow.since = t; plate.enter(); stageNow.dur = plate.dur; sky.wanted = plate.stars;   // the clock picks its face, and so its length, as it enters
 }
 function direct(t) {
   const s = stageNow, doing = busy();
@@ -672,5 +666,5 @@ addEventListener('resize', resize);
 resize(); take(clockPlate, 0);
 refresh(); listen(); stayAwake(); checkVersion(); setInterval(checkVersion, 180000);
 requestAnimationFrame(frame);
-window.nightDisplay = { get data() { return data; }, get frames() { return frames; }, mood, sky, jarvis, stage: stageNow };   // for the browser check
+window.nightDisplay = { get data() { return data; }, get frames() { return frames; }, mood, sky, jarvis, stage: stageNow, get face() { return clockPlate.face.id; } };   // for the browser check
 })();

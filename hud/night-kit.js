@@ -144,7 +144,7 @@ function layout(runs, size, track = TRACK) {
 const width = (runs, size, track) => layout(runs, size, track).width;
 
 /* Draws a line of lettering with its baseline at y. o: align ('left' | 'center' | 'right'), weight (pen width as a share
-   of the cap height), alpha, color, track, and progress 0..1: below 1 the line is still being written, one letter
+   of the cap height), dot (a colon's or full stop's radius as a share of the pen width), alpha, color, track, and progress 0..1: below 1 the line is still being written, one letter
    starting as the one before it is a third done, with a bright point where the pen is (head: a colour, or none). */
 function write(ctx, runs, x, y, size, o = {}) {
   const { placed, width: w } = layout(runs, size, o.track);
@@ -167,7 +167,7 @@ function write(ctx, runs, x, y, size, o = {}) {
     for (const s of g.strokes) {
       if (ink <= 0) break;
       const p = s.pts;
-      if (s.dot) { dots.push(gx + p[0] * k, gy + p[1] * k, ctx.lineWidth * .82); ink -= s.len; continue; }
+      if (s.dot) { dots.push(gx + p[0] * k, gy + p[1] * k, ctx.lineWidth * (o.dot ?? .82)); ink -= s.len; continue; }
       ctx.moveTo(gx + p[0] * k, gy + p[1] * k);
       if (ink >= s.len) { for (let i = 2; i < p.length; i += 2) ctx.lineTo(gx + p[i] * k, gy + p[i + 1] * k); }
       else {

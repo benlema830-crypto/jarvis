@@ -191,10 +191,10 @@ class SnapshotTest(unittest.TestCase):
 
     def test_the_page_and_its_data_are_served(self):
         import brain
-        for route in ("/night", "/night.css", "/night.js", "/night-kit.js", "/night-land.js", "/shell-orb.js"):
+        for route in ("/night", "/night.css", "/night.js", "/night-kit.js", "/night-land.js", "/night-clocks.js", "/shell-orb.js"):
             self.assertTrue((brain.ROOT / "hud" / brain.ASSETS[route][0]).is_file(), route)
         page = (brain.ROOT / "hud" / "night.html").read_text(encoding="utf-8")
-        for script in ("/night-land.js", "/night-kit.js", "/shell-orb.js", "/night.js"):
+        for script in ("/night-land.js", "/night-kit.js", "/shell-orb.js", "/night-clocks.js", "/night.js"):
             self.assertIn(f'src="{script}"', page)
 
 

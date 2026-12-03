@@ -108,7 +108,7 @@ ASSETS = {"/brain.css": ("brain.css", "text/css"), "/brain.js": ("brain.js", "te
           # The night display: what the laptop on the shelf shows after dark (night_dash.py has its data).
           "/night": ("night.html", "text/html"), "/night.css": ("night.css", "text/css"),
           "/night.js": ("night.js", "text/javascript"), "/night-kit.js": ("night-kit.js", "text/javascript"),
-          "/night-land.js": ("night-land.js", "text/javascript"),
+          "/night-land.js": ("night-land.js", "text/javascript"), "/night-clocks.js": ("night-clocks.js", "text/javascript"),
           "/": ("brain.html", "text/html")}
 # The workshop's 3D stage is a sandboxed frame, so its request for three.js arrives with no origin ("null").
 # That one file is a public library with nothing of the owner's in it, so any page may read it.
