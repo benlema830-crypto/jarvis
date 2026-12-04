@@ -135,6 +135,24 @@ def pc_lights(action: str, what: str = "all") -> str:
     return lights.control(action, what, running_work())
 
 
+@beta_tool(eager_input_streaming=True)
+def night_mode(action: str) -> str:
+    """Night mode, also called sleep mode, for the bedroom: the ceiling lights and lamp go off (presence keeps them
+    off), this PC goes to sleep about 15 seconds later, the desk lights turn dim red while it sleeps (the monitor
+    strips and the keyboard, case and graphics card), and the laptop on the shelf shows the night display. Use it
+    for "night mode", "sleep mode", "turn on night mode", "night mode off" or "is night mode on?". It ends by
+    itself when the PC wakes in the morning. Turning it on puts the PC to sleep by itself: don't call
+    sleep_computer as well. Sleep pauses any work running on this PC; the result lists it, pass that on.
+
+    Args:
+        action: on, off or status.
+
+    Say only what the result reports; NOT CONFIRMED must be passed on.
+    """
+    import night_mode as mode
+    return mode.control(action)
+
+
 # ---------- Apps, files, clipboard, screen ----------
 
 @beta_tool(eager_input_streaming=True)
@@ -570,6 +588,11 @@ def running_work():
 
 def _suspend():
     import ctypes
+    try:
+        import night_mode   # with night mode on, the desk lights go red first (Windows' own notice is a backup)
+        night_mode.before_sleep(budget=6)
+    except Exception:
+        pass
     ctypes.windll.powrprof.SetSuspendState(False, False, False)  # sleep, not hibernate; wake events stay on
 
 
@@ -2200,7 +2223,7 @@ def response_style(settings: str = '{}') -> str:
     return json.dumps(response_settings.update(changes) if changes else response_settings.read())
 
 
-TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, open_app, list_apps, find_files, open_path, read_clipboard,
+TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, open_app, list_apps, find_files, open_path, read_clipboard,
          look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder, set_alarm,

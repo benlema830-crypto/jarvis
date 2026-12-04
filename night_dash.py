@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent
 AGENT = {"User-Agent": "night-display/1.0"}
 ROOM = "binary_sensor.bedroom_occupied"                  # every sensor's answer together (presence_greeting.ROOM)
 LIGHTS = ("light.ceiling_light", "light.bedroom_lamp")   # the room's own lights (lights_out.ROOM_LIGHTS)
+NIGHT_MODE = "input_boolean.night_mode"                  # night_mode.py: on means the night display, whatever the hour
 ISS_STEP, ISS_BACK, ISS_AHEAD = 120, 600, 6000           # seconds: one point every two minutes, ten back, 100 ahead
 ISS_PER_CALL = 10                                        # the most timestamps wheretheiss.at takes at once
 
@@ -205,7 +206,7 @@ def _room():
     occupied = {"on": True, "off": False}.get(state(ROOM))
     lights = [state(light) for light in LIGHTS]
     lit = True if "on" in lights else False if all(s == "off" for s in lights) else None
-    return {"occupied": occupied, "lights": lit}
+    return {"occupied": occupied, "lights": lit, "night_mode": state(NIGHT_MODE) == "on"}
 
 
 # ---------- the alarm ----------
@@ -231,8 +232,12 @@ class Mode:
     def __init__(self):
         self.on, self.lit_since = False, None
 
-    def decide(self, now, lights, wake_today=None):
-        """now: a local datetime. lights: True, False, or None when Home Assistant can't say."""
+    def decide(self, now, lights, wake_today=None, night_mode=False):
+        """now: a local datetime. lights: True, False, or None when Home Assistant can't say. night_mode: the
+        owner turned night mode on (night_mode.py), which means the night display at any hour."""
+        if night_mode:
+            self.on, self.lit_since = True, None
+            return True
         t = now.time()
         end = (wake_today + AFTER_WAKE).time() if wake_today else FREE_MORNING_END
         if not (t >= EVENING or t < end):
@@ -274,4 +279,4 @@ def snapshot(now=None):
             "place": {key: place[key] for key in ("lat", "lon", "city")} if place else None,
             "weather": WEATHER.get(now), "launch": LAUNCH.get(now), "iss": ISS.get(now), "room": room,
             "wake": {"prev": alarm["prev"], "next": alarm["next"]},
-            "night": MODE.decide(local, room.get("lights"), alarm["today"])}
+            "night": MODE.decide(local, room.get("lights"), alarm["today"], bool(room.get("night_mode")))}

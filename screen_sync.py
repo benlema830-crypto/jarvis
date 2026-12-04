@@ -85,6 +85,34 @@ def _start():
     raise SyncError(f"HyperHDR was started but didn't answer within {START_TIMEOUT} seconds.")
 
 
+def _wake_outputs():
+    """After the PC has slept, HyperHDR can come back with each screen's capture and LED output switched off while
+    still calling itself on, and switching it on again changes nothing (seen 2026-12-03). Switch both back on,
+    screen by screen. One connection for all of it: 'switchTo' only holds for the connection it was sent on."""
+    info = (_rpc({"command": "serverinfo"}) or {}).get("info") or {}
+    with _session() as s:
+        try:
+            for instance in info.get("instance") or []:
+                s.post(API, json={"command": "instance", "subcommand": "switchTo", "instance": instance["instance"]},
+                       timeout=(2, 8))
+                for component in ("LEDDEVICE", "SYSTEMGRABBER"):
+                    s.post(API, json={"command": "componentstate",
+                                      "componentstate": {"component": component, "state": True}}, timeout=(2, 8))
+        except requests.RequestException:
+            pass
+
+
+def _confirm(hosts, on):
+    """Wait for the controllers to say they are (or are no longer) on the live stream. Returns those that aren't."""
+    deadline = time.monotonic() + CONFIRM_SECONDS
+    while True:
+        seen = {name: _controller(host) for name, host in hosts.items()}
+        wrong = [name for name, s in seen.items() if s is None or s[0] != on]
+        if not wrong or time.monotonic() >= deadline:
+            return wrong
+        time.sleep(POLL)
+
+
 def status():
     hosts = controllers()
     if _rpc({"command": "serverinfo"}) is None:
@@ -127,13 +155,10 @@ def control(action):
                         switched_on.append(name)
                     except requests.RequestException:
                         pass
-    deadline = time.monotonic() + CONFIRM_SECONDS
-    while True:
-        seen = {name: _controller(host) for name, host in hosts.items()}
-        wrong = [name for name, s in seen.items() if s is None or s[0] != on]
-        if not wrong or time.monotonic() >= deadline:
-            break
-        time.sleep(POLL)
+    wrong = _confirm(hosts, on)
+    if on and wrong:
+        _wake_outputs()
+        wrong = _confirm(hosts, on)
     right = [name for name in hosts if name not in wrong]
     parts = []
     if right:

@@ -36,7 +36,7 @@ class ScreenSyncTest(unittest.TestCase):
             state = body["componentstate"]["state"]
             for h in self.live:
                 self.live[h] = state if h not in getattr(self, "stuck", ()) else self.live[h]
-        return {"success": True}
+        return {"success": True, "info": {"instance": getattr(self, "instances", [])}}
 
     def fake_controller(self, host):
         return self.live[host], self.on[host]
@@ -77,6 +77,27 @@ class ScreenSyncTest(unittest.TestCase):
         self.assertIn("NOT CONFIRMED", out)
         self.assertIn("ASUS (left) did not start", out)
         self.assertEqual(truth_guard.classify("screen_sync", True, out), truth_guard.UNKNOWN)
+
+    def test_outputs_left_off_after_a_sleep_are_switched_back_on(self):
+        self.live = {h: False for h in HOSTS.values()}
+        self.stuck = set(HOSTS.values())            # "ALL on" alone changes nothing
+        self.instances = [{"instance": 0}, {"instance": 1}]
+        hosts = list(HOSTS.values())
+
+        def post(url, **kw):
+            body = kw["json"]
+            self.posts.append(body)
+            if body["command"] == "instance":
+                self.current = body["instance"]
+            elif body["componentstate"]["component"] == "LEDDEVICE":
+                self.live[hosts[self.current]] = True
+        sync._session.return_value.__enter__.return_value.post.side_effect = post
+        out = sync.control("on")
+        self.assertIn("Confirmed: ASUS (left), OLED (right) now follow the screen.", out)
+        self.assertNotIn("NOT CONFIRMED", out)
+        self.assertEqual([b["instance"] for b in self.posts if b["command"] == "instance"], [0, 1])
+        self.assertEqual({b["componentstate"]["component"] for b in self.posts if b["command"] == "componentstate"},
+                         {"LEDDEVICE", "SYSTEMGRABBER"})
 
     def test_status_is_a_look_up_not_an_action(self):
         out = sync.control("status")
