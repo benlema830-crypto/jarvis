@@ -153,6 +153,62 @@ def night_mode(action: str) -> str:
     return mode.control(action)
 
 
+@beta_tool(eager_input_streaming=True)
+def wall(action: str, target: str = "", minutes: int = 0) -> str:
+    """The wall: the big full-screen display made for the bedroom projector (it runs on a monitor too). Left alone
+    it takes turns through its screens to suit the hour; this holds it on one, switches it off, or opens and
+    closes its window. Use it for "put the market on the wall", "show me Nvidia on the wall", "show the sky",
+    "wall off", "close the wall", "what's on the wall?".
+
+    Screens: market (the watchlists as a heat map), ticker (one stock, coin or index up close), brief (before the
+    bell: futures, biggest moves, earnings), lab (the trading lab's scoreboard), jarvis (the agents at work), room
+    (the bedroom, live), sky (stars, aircraft and the space station overhead now), launch (the next rocket launch),
+    sunrise (the wake-up light, which also comes on by itself before the alarm), art (slow drawings), answer (the
+    last thing put up with show_on_wall).
+
+    Args:
+        action: show (hold on a screen), rotate (back to taking turns), off (a black page), on, open (open its
+            window full screen), close, or status.
+        target: For show: a screen's name, or a ticker symbol or company or coin name ("NVDA", "bitcoin"), which
+            shows that one up close. For open: which display, "1", "2", "3" or "primary"; leave out for the
+            projector (the last display that is not the main one).
+        minutes: For show: how long to hold before going back to taking turns. 0 holds until told otherwise
+            (a ticker holds 10 minutes).
+
+    Showing a screen opens the window if it is not open. Say only what the result reports; NOT CONFIRMED must be
+    passed on. Prices on it are public quotes, not the user's brokerage account.
+    """
+    import wall as the_wall
+    return the_wall.control(action, target, minutes)
+
+
+@beta_tool(eager_input_streaming=True)
+def show_on_wall(title: str = "", cards: list[dict] = [], picture: str = "", minutes: int = 10) -> str:  # noqa: B006 - never mutated
+    """Put an answer up on the wall (the projector's display) while you say it: a headline with a few short cards,
+    a picture, or both. Use it when the user says "put that on the wall", "show me on the wall", "throw that up
+    on the projector", or asks a question while the wall is what they are looking at and the answer is better
+    seen: a comparison, steps, a timeline, a photo. Not for something on their monitor (that is explain_on_screen).
+
+    Args:
+        title: The headline, a few words.
+        cards: 1 to 4 cards, each {"kind": "facts" | "timeline" | "steps" | "flow" | "summary", "title": "a few
+            words", "items": ["short line", ...]} with up to 6 items of a few words each. facts: "Label: value"
+            lines show as a two-column table. timeline: "1998 - what happened". steps: in order. flow: the boxes
+            of a simple top-to-bottom diagram. summary: one or two sentences.
+        picture: Full path of a picture file on this PC to show beside the cards, or alone.
+        minutes: How long it stays before the wall goes back to taking turns, 1 to 120.
+
+    Speak the answer in the same turn, briefly, without reading the cards word for word.
+    """
+    import wall as the_wall
+    shown = the_wall.answer(title, cards, picture, minutes)["answer"]
+    count = len(shown["cards"])
+    return ("On the wall" + (f": \"{shown['title']}\"" if shown["title"] else "")
+            + (f", {count} card{'s' if count != 1 else ''}" if count else "")
+            + (", with the picture" if shown["picture"] else "") + ". " + the_wall.ensure_window()
+            + " Now say the answer out loud, briefly, without reading the cards word for word.")
+
+
 # ---------- Apps, files, clipboard, screen ----------
 
 @beta_tool(eager_input_streaming=True)
@@ -2223,7 +2279,7 @@ def response_style(settings: str = '{}') -> str:
     return json.dumps(response_settings.update(changes) if changes else response_settings.read())
 
 
-TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, open_app, list_apps, find_files, open_path, read_clipboard,
+TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, wall, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
          look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder, set_alarm,

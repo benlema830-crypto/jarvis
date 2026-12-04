@@ -109,6 +109,11 @@ ASSETS = {"/brain.css": ("brain.css", "text/css"), "/brain.js": ("brain.js", "te
           "/night": ("night.html", "text/html"), "/night.css": ("night.css", "text/css"),
           "/night.js": ("night.js", "text/javascript"), "/night-kit.js": ("night-kit.js", "text/javascript"),
           "/night-land.js": ("night-land.js", "text/javascript"), "/night-clocks.js": ("night-clocks.js", "text/javascript"),
+          # The wall: what the bedroom projector shows (wall.py changes it, wall_dash.py has its data).
+          "/wall": ("wall.html", "text/html"), "/wall.css": ("wall.css", "text/css"),
+          "/wall.js": ("wall.js", "text/javascript"), "/wall-market.js": ("wall-market.js", "text/javascript"),
+          "/wall-jarvis.js": ("wall-jarvis.js", "text/javascript"), "/wall-sky.js": ("wall-sky.js", "text/javascript"),
+          "/wall-stars.js": ("wall-stars.js", "text/javascript"),
           "/": ("brain.html", "text/html")}
 # The workshop's 3D stage is a sandboxed frame, so its request for three.js arrives with no origin ("null").
 # That one file is a public library with nothing of the owner's in it, so any page may read it.
@@ -208,6 +213,12 @@ def serve():
             if route == "/night-data" and get:
                 import night_dash
                 return night_dash.snapshot(), 200
+            if route == "/wall-data" and get:
+                import wall_dash
+                from urllib.parse import parse_qs
+                asked = parse_qs(self.path.partition("?")[2])
+                shown = asked.get("screen", [""])[0]
+                return wall_dash.snapshot(shown if shown.isalpha() else "", symbol=asked.get("symbol", [""])[0]), 200
             if route == '/response-settings' and (get or post):
                 import response_settings
                 return response_settings.read() if get else response_settings.update(self.payload(2000)),200
@@ -326,6 +337,14 @@ def serve():
                 name, content_type = ASSETS[route]
                 return self.reply((ROOT / "hud" / name).read_bytes(), content_type=content_type + "; charset=utf-8",
                                   cors=public)
+            if self.command == "GET" and route == "/wall-picture":   # a picture Jarvis put on the wall
+                import wall
+                from urllib.parse import parse_qs
+                try:
+                    body, kind = wall.picture_file(parse_qs(self.path.partition("?")[2]).get("name", [""])[0])
+                except ValueError:
+                    return self.send_error(404)
+                return self.reply(body, content_type=kind)
             if self.command == "GET" and route == "/workshop/file":
                 try:
                     body, kind = workshop_file(self.path.partition("?")[2])

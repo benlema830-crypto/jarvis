@@ -161,7 +161,7 @@ def pick_launch(results, now):
             left, _, right = name.partition("|")
             rocket, mission = rocket or left.strip(), mission or right.strip()
         pad = item.get("pad") or {}
-        return {"name": name, "rocket": rocket, "mission": mission, "net": net, "status": status,
+        return {"id": str(item.get("id") or ""), "name": name, "rocket": rocket, "mission": mission, "net": net, "status": status,
                 "exact": str((item.get("net_precision") or {}).get("abbrev") or "") in ("SEC", "MIN"),
                 "pad": str(pad.get("name") or ""), "site": str((pad.get("location") or {}).get("name") or ""),
                 "provider": str((item.get("launch_service_provider") or {}).get("name") or "")}

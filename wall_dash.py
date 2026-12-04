@@ -1,0 +1,468 @@
+"""The wall's data: everything the page on the bedroom projector reads (hud/wall.html), in one answer.
+
+brain.py serves snapshot() at /wall-data. Like the night display's data (night_dash.py, whose weather, launch,
+station, room and alarm this reuses) it answers at once from what it holds; anything that needs the network is
+fetched in the background and kept, so a slow or dead source only leaves its part of the wall out.
+
+    want      which screen Jarvis asked for, the stock it is about, the answer he put up (wall.py)
+    market    the six watchlists, the index strip and the futures: price, move, a small line for the day
+    session   where the stock market's day is: before the bell, open, after hours, closed, and when that changes
+    ticker    one symbol in depth (only while the ticker screen is asked for): four charts, the numbers, headlines
+    earnings  which symbols on the lists report in the next two weeks
+    lab       the trading lab's results so far, read from its own files (never changed from here)
+    agents    what Jarvis's agents are doing (the agent board's data)
+    planes    aircraft within forty miles (only while the sky screen is asked for)
+    home      the bedroom's lights, fan and presence sensors (only while the room screen is asked for)
+    launch    night_dash's next launch, with its YouTube webcast added in the hour around liftoff
+
+Prices are public quotes from Yahoo Finance: nothing here signs in anywhere, and the Robinhood account is never
+touched (its connection is kept away from Jarvis on purpose). What leaves the PC: ticker symbols to Yahoo, dates
+to Nasdaq's earnings calendar, and the same rounded latitude and longitude the forecast already gets to the
+aircraft service. Nothing names the owner.
+"""
+import datetime
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+import requests
+
+import night_dash
+import wall
+from night_dash import Kept
+
+ROOT = Path(__file__).resolve().parent
+BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/131.0 Safari/537.36", "Accept": "application/json"}
+LISTS_FILE = ROOT / "data" / "wall-lists.json"     # optional: {"List name": "SYM SYM ..."} replaces LISTS
+# The watchlists as they are in Robinhood (organised 2026-12-03). Only the symbols: no account is read.
+LISTS = {
+    "Tech & AI": "NVDA AAPL MSFT GOOGL AMD AMZN META NFLX AVGO TSM PLTR ORCL",
+    "Autos & EV": "TSLA F RIVN LCID STLA GM TM",
+    "Consumer & Media": "DIS KO WMT TTWO COST PEP RBLX",
+    "Space & Defense": "RKLB ASTS LUNR LMT NOC RTX BA PL SPCX",
+    "Index Funds": "SPY QQQ DIA IWM VOO VTI VUG VIX",
+    "Crypto": "BTC ETH SOL DOGE XRP PEPE",
+}
+YAHOO = {"VIX": "^VIX", "PEPE": "PEPE24478-USD"}     # the symbols Yahoo spells its own way (coins get -USD below)
+STRIP = (("S&P 500", "^GSPC"), ("Nasdaq", "^IXIC"), ("Dow", "^DJI"), ("Russell 2000", "^RUT"), ("VIX", "^VIX"),
+         ("10-year yield", "^TNX"), ("Bitcoin", "BTC-USD"))
+FUTURES = (("S&P 500 futures", "ES=F"), ("Nasdaq futures", "NQ=F"), ("Dow futures", "YM=F"),
+           ("Russell futures", "RTY=F"), ("Crude oil", "CL=F"), ("Gold", "GC=F"), ("Dollar index", "DX-Y.NYB"))
+SPARK_POINTS, CHART_POINTS, PER_CALL = 32, 220, 20
+RANGES = (("1d", "5m", "Today"), ("1mo", "1h", "1 month"), ("1y", "1d", "1 year"), ("5y", "1wk", "5 years"))
+LAB = Path(os.getenv("JARVIS_TRADELAB") or Path.home() / "Documents" / "Trading Agent")
+LAB_START, LAB_TRIAL_CAP, LAB_FAMILY = 5000, 6, "multiday_v1"
+LAB_NAMES = {"MR1": "Mean reversion", "TF1": "Monthly trend", "RS1": "Sector rotation", "CT1": "Crypto trend"}
+HOME = {"ceiling": "light.ceiling_light", "lamp": "light.bedroom_lamp", "strip_left": "light.monitor_1_oled",
+        "strip_right": "light.monitor_2", "fan": "switch.bedroom_fan", "occupied": "binary_sensor.bedroom_occupied",
+        "sensor_bed": "binary_sensor.bedroom_presence_occupancy",
+        "sensor_door": "binary_sensor.bedroom_presence_fp300_occupancy", "camera": "binary_sensor.e1_pro_person",
+        "night_mode": "input_boolean.night_mode"}
+PLANE_MILES = 40
+
+
+def _get(url, params=None, timeout=12, headers=BROWSER):
+    session = requests.Session()
+    session.trust_env = False
+    try:
+        response = session.get(url, params=params, timeout=timeout, headers=headers)
+        response.raise_for_status()
+        return response.json()
+    finally:
+        session.close()
+
+
+def _number(value):
+    return float(value) if isinstance(value, (int, float)) and value == value else None
+
+
+# ---------- the watchlists ----------
+
+def lists():
+    """{"name": [symbols]}: the owner's file when there is one, else the lists above."""
+    try:
+        saved = json.loads(LISTS_FILE.read_text(encoding="utf-8"))
+        found = {str(name)[:40]: str(symbols) for name, symbols in saved.items()} if isinstance(saved, dict) else {}
+    except (OSError, ValueError):
+        found = {}
+    out = {}
+    for name, symbols in (found or LISTS).items():
+        tidy = []
+        for symbol in symbols.split():
+            try:
+                tidy.append(wall.symbol_for(symbol))
+            except ValueError:
+                continue
+        if tidy:
+            out[name] = list(dict.fromkeys(tidy))[:16]
+    return dict(list(out.items())[:6])
+
+
+def yahoo(symbol):
+    """The owner's symbol as Yahoo spells it: BTC -> BTC-USD, VIX -> ^VIX."""
+    return YAHOO.get(symbol) or (f"{symbol}-USD" if symbol in wall.COINS else symbol)
+
+
+def thin(values, most):
+    """A long run of numbers cut down to `most`, keeping the first and the last. Gaps (None) are dropped."""
+    values = [v for v in values if v is not None]
+    if len(values) <= most:
+        return values
+    step = (len(values) - 1) / (most - 1)
+    return [values[round(i * step)] for i in range(most)]
+
+
+def phase(meta, now):
+    """Where this symbol's trading day is: pre, open, post, closed, or always for a coin that never stops."""
+    if meta.get("instrumentType") == "CRYPTOCURRENCY":
+        return "always"
+    periods = meta.get("currentTradingPeriod") or {}
+    for name, word in (("regular", "open"), ("pre", "pre"), ("post", "post")):
+        span = periods.get(name) or {}
+        if _number(span.get("start")) is not None and span["start"] <= now < (span.get("end") or 0):
+            return word
+    return "closed"
+
+
+def shape_quote(symbol, meta, closes, now):
+    """One symbol for the wall, from Yahoo's chart answer. `pct` is the move to read at a glance: before the bell
+    it is the move since yesterday's close (when the symbol trades early at all), otherwise the day's move.
+    None when Yahoo has no price for it."""
+    price, prev = _number(meta.get("regularMarketPrice")), _number(meta.get("previousClose") or meta.get("chartPreviousClose"))
+    if not price or not prev:
+        return None
+    where = phase(meta, now)
+    day = (price / prev - 1) * 100
+    late = _number(meta.get("fulldayPrice"))
+    ext = None
+    if where in ("pre", "post", "closed") and meta.get("hasPrePostMarketData") and late and abs(late - price) > price * 1e-6:
+        ext = {"price": late, "pct": round((late / price - 1) * 100, 2), "label": "pre-market" if where == "pre" else "after hours"}
+    early = where == "pre" and bool(meta.get("hasPrePostMarketData"))
+    return {"s": symbol, "name": str(meta.get("shortName") or meta.get("longName") or symbol)[:40],
+            "kind": str(meta.get("instrumentType") or "").lower(), "phase": where,
+            "price": late if early and ext else price, "close": price, "prev": prev,
+            "pct": (ext["pct"] if ext else 0.0) if early else round(day, 2), "basis": "pre" if early else "day",
+            "day": round(day, 2), "ext": ext, "high": _number(meta.get("regularMarketDayHigh")),
+            "low": _number(meta.get("regularMarketDayLow")), "spark": thin(closes, SPARK_POINTS)}
+
+
+def _sparks(symbols, now):
+    """({yahoo symbol: quote}, {yahoo symbol: Yahoo's own facts}) for many symbols, twenty to a request."""
+    out, facts = {}, {}
+    for at in range(0, len(symbols), PER_CALL):
+        data = _get("https://query1.finance.yahoo.com/v7/finance/spark",
+                    {"symbols": ",".join(symbols[at:at + PER_CALL]), "range": "1d", "interval": "5m", "includePrePost": "true"})
+        for row in (data.get("spark") or {}).get("result") or []:
+            answer = (row.get("response") or [{}])[0]
+            closes = (((answer.get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []
+            quote = shape_quote(row.get("symbol"), answer.get("meta") or {}, closes, now)
+            if quote:
+                out[row["symbol"]] = quote
+                facts[row["symbol"]] = answer.get("meta") or {}
+    return out, facts
+
+
+def session(quote, meta_periods, now):
+    """The stock market's day in a form the page can put into words: the phase, and when the next change comes."""
+    periods = meta_periods or {}
+    regular, pre, post = (periods.get(k) or {} for k in ("regular", "pre", "post"))
+    where = quote["phase"] if quote else "closed"
+    change = {"pre": regular.get("start"), "open": regular.get("end"), "post": post.get("end")}.get(where)
+    if where == "closed" and (pre.get("start") or 0) > now:
+        change = pre["start"]
+    return {"phase": where, "change": change, "opens": regular.get("start"), "closes": regular.get("end")}
+
+
+def _market():
+    now = time.time()
+    mine = lists()
+    wanted = list(dict.fromkeys([yahoo(s) for symbols in mine.values() for s in symbols]
+                                + [y for _, y in STRIP] + [y for _, y in FUTURES] + ["SPY"]))
+    quotes, facts = _sparks(wanted, now)
+    if not quotes:
+        return None
+
+    def named(symbol, label=None):
+        quote = quotes.get(yahoo(symbol))
+        return {**quote, "s": symbol, **({"label": label} if label else {})} if quote else None
+    result = {"at": now, "session": session(quotes.get("SPY"), (facts.get("SPY") or {}).get("currentTradingPeriod"), now),
+              "lists": [{"name": name, "items": [q for q in (named(s) for s in symbols) if q]} for name, symbols in mine.items()],
+              "strip": [q for q in (({**quotes[y], "s": y, "label": label} if y in quotes else None) for label, y in STRIP) if q],
+              "futures": [q for q in (({**quotes[y], "s": y, "label": label} if y in quotes else None) for label, y in FUTURES) if q]}
+    MARKET.seconds = 60 if result["session"]["phase"] in ("pre", "open", "post") else 300
+    return result
+
+
+# ---------- one symbol in depth ----------
+
+def shape_chart(result, most=CHART_POINTS):
+    """Yahoo's chart answer -> [[seconds, close], ...] with the gaps dropped, cut down to `most` points."""
+    stamps = result.get("timestamp") or []
+    closes = (((result.get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []
+    points = [[int(t), round(float(c), 6)] for t, c in zip(stamps, closes) if c is not None]
+    if len(points) > most:
+        step = (len(points) - 1) / (most - 1)
+        points = [points[round(i * step)] for i in range(most)]
+    return points
+
+
+def _ticker(symbol):
+    now, spelled = time.time(), yahoo(symbol)
+    charts, quote, meta = [], None, {}
+    for span, every, label in RANGES:
+        data = _get(f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(spelled, safe='')}",
+                    {"range": span, "interval": every, "includePrePost": "true" if span == "1d" else "false"})
+        result = ((data.get("chart") or {}).get("result") or [None])[0]
+        if not result:
+            continue
+        points = shape_chart(result)
+        if span == "1d":
+            meta = result.get("meta") or {}
+            closes = [p[1] for p in points]
+            quote = shape_quote(symbol, meta, closes, now)
+            regular = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+            charts.append({"label": label, "points": points, "base": _number(meta.get("previousClose") or meta.get("chartPreviousClose")),
+                           "open": regular.get("start"), "close": regular.get("end")})
+        elif len(points) >= 2:
+            charts.append({"label": label, "points": points, "base": points[0][1]})
+    if not quote:
+        return {"s": symbol, "missing": True}
+    news = []
+    try:
+        found = _get("https://query1.finance.yahoo.com/v1/finance/search",
+                     {"q": spelled, "newsCount": 6, "quotesCount": 1, "enableFuzzyQuery": "false"})
+        for item in found.get("news") or []:
+            title = " ".join(str(item.get("title") or "").split())
+            if title:
+                news.append({"title": title[:160], "by": str(item.get("publisher") or "")[:40],
+                             "at": _number(item.get("providerPublishTime"))})
+        first = (found.get("quotes") or [{}])[0]
+        if first.get("symbol") == spelled:
+            quote["sector"] = str(first.get("sectorDisp") or first.get("sector") or "")[:40]
+            quote["industry"] = str(first.get("industryDisp") or first.get("industry") or "")[:50]
+    except Exception:
+        pass
+    quote.update(name=str(meta.get("longName") or meta.get("shortName") or symbol)[:60],
+                 exchange=str(meta.get("fullExchangeName") or meta.get("exchangeName") or "")[:30],
+                 currency=str(meta.get("currency") or "USD")[:6], volume=_number(meta.get("regularMarketVolume")),
+                 year_high=_number(meta.get("fiftyTwoWeekHigh")), year_low=_number(meta.get("fiftyTwoWeekLow")))
+    return {**quote, "charts": charts, "news": news[:5], "at": now}
+
+
+def ticker(symbol, now=None):
+    """What is held about one symbol; starts fetching it when it isn't held yet. Only the last few are kept."""
+    with _tickers_lock:
+        kept = TICKERS.get(symbol)
+        if kept is None:
+            kept = TICKERS[symbol] = Kept(lambda: _ticker(symbol), 60, retry=30, keep=1800)
+            for old in list(TICKERS)[:-6]:
+                del TICKERS[old]
+    return kept.get(now)
+
+
+# ---------- earnings on the lists ----------
+
+def shape_earnings(rows, date, wanted):
+    """Nasdaq's calendar rows for one day, cut down to the symbols on the lists."""
+    when = {"time-pre-market": "before the open", "time-after-hours": "after the close"}
+    return [{"s": row["symbol"], "date": date, "when": when.get(row.get("time"), ""),
+             "name": str(row.get("name") or "")[:50]} for row in rows or [] if row.get("symbol") in wanted]
+
+
+def _earnings():
+    wanted = {s for symbols in lists().values() for s in symbols}
+    found, day = [], datetime.date.today()
+    for ahead in range(15):
+        date = day + datetime.timedelta(days=ahead)
+        if date.weekday() >= 5:
+            continue
+        if found or ahead:
+            time.sleep(.4)
+        data = _get("https://api.nasdaq.com/api/calendar/earnings", {"date": date.isoformat()}, timeout=15)
+        found += shape_earnings(((data.get("data") or {}).get("rows")) or [], date.isoformat(), wanted)
+    return {"at": time.time(), "items": found}
+
+
+# ---------- the trading lab ----------
+
+def _condition(key):
+    return key.split("_", 1)[1].replace("_", " ").replace("b1", "its baseline") if "_" in key else key
+
+
+def _find(value, key, depth=4):
+    """The first value under `key` anywhere in a nested answer."""
+    if not isinstance(value, dict) or depth < 0:
+        return None
+    if key in value:
+        return value[key]
+    return next((found for found in (_find(inner, key, depth - 1) for inner in value.values()) if found is not None), None)
+
+
+def read_lab(folder):
+    """The lab's results from its own files. None when the folder isn't there."""
+    registry = folder / "experiments" / "discovery_registry.jsonl"
+    if not registry.is_file():
+        return None
+    rows = []
+    for line in registry.read_text(encoding="utf-8").splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    described, strategies, early = {}, [], {}
+    for row in rows:
+        ident, payload = str(row.get("hypothesis_id") or ""), row.get("payload") or {}
+        if row.get("kind") == "search":
+            variant = _find(payload, "variant") or {}
+            if isinstance(variant, dict) and variant.get("description"):
+                described[ident] = str(variant["description"])
+        if row.get("kind") != "result":
+            continue
+        result = payload.get("result") or {}
+        if result.get("family") == LAB_FAMILY:
+            conditions = result.get("conditions") or {}
+            strategies.append({"id": ident, "name": LAB_NAMES.get(ident, ident), "what": "", "verdict": str(result.get("verdict") or ""),
+                               "final": _number(result.get("final_equity_1x")), "p": _number(result.get("p_value")),
+                               "conditions": [{"label": _condition(k), "ok": bool(v)} for k, v in sorted(conditions.items())],
+                               "date": str(row.get("time") or "")[:10]})
+        elif re.fullmatch(r"[HWB]\d", ident):
+            early[ident] = str(result.get("verdict") or "")
+    for strategy in strategies:
+        strategy["what"] = described.get(strategy["id"], "")[:200]
+        reports = sorted((folder / "reports" / LAB_FAMILY).glob(f"*/{strategy['id']}.json"), key=lambda p: p.stat().st_mtime)
+        if not reports:
+            continue
+        try:
+            compare = json.loads(reports[-1].read_text(encoding="utf-8")).get("comparisons") or {}
+        except (OSError, ValueError):
+            continue
+
+        def final(key):
+            return _number((compare.get(key) or {}).get("final"))
+        strategy.update(baseline=final("B1_1x"), spy=final("B3_spy_100"), cash=final("all_cash"),
+                        growth=_number((compare.get("strategy_1x") or {}).get("cagr")),
+                        fall=_number((compare.get("strategy_1x") or {}).get("max_drawdown")),
+                        spy_fall=_number((compare.get("B3_spy_100") or {}).get("max_drawdown")))
+    crypto = None
+    try:
+        text = (folder / "reports" / "ct1" / "ct1_real_run.txt").read_text(encoding="utf-8")
+        mine, held = re.search(r"^CT1@1x\s+([\d,.]+)", text, re.M), re.search(r"^B1@1x\s+([\d,.]+)", text, re.M)
+        if mine and held:
+            crypto = {"id": "CT1", "name": LAB_NAMES["CT1"], "what": "BTC and ETH, a weekly trend rule", "verdict": "fail",
+                      "final": float(mine[1].replace(",", "")), "baseline": float(held[1].replace(",", "")),
+                      "conditions": [], "outside": True}
+    except OSError:
+        pass
+    used = len(strategies)
+    return {"start": LAB_START, "trials": {"used": used, "cap": LAB_TRIAL_CAP},
+            "strategies": strategies + ([crypto] if crypto else []),
+            "early": {"tested": len(early), "passed": sum(v == "pass" for v in early.values())},
+            "passed": sum(s["verdict"] == "pass" for s in strategies), "updated": registry.stat().st_mtime}
+
+
+def _lab():
+    return read_lab(LAB)
+
+
+# ---------- Jarvis's agents ----------
+
+def _agents():
+    from instance_config import HUD_PORT
+    return _get(f"http://127.0.0.1:{HUD_PORT}/agents", timeout=4, headers={})
+
+
+# ---------- aircraft overhead ----------
+
+def shape_planes(rows, most=40):
+    out = []
+    for row in rows or []:
+        lat, lon, alt = _number(row.get("lat")), _number(row.get("lon")), _number(row.get("alt_geom") or row.get("alt_baro"))
+        if lat is None or lon is None or alt is None or alt < 300:      # on the ground, or no position
+            continue
+        out.append({"id": str(row.get("hex") or "")[:8], "flight": str(row.get("flight") or row.get("r") or "").strip()[:9],
+                    "type": str(row.get("t") or "")[:5], "lat": round(lat, 4), "lon": round(lon, 4), "feet": round(alt),
+                    "knots": round(_number(row.get("gs")) or 0), "track": round(_number(row.get("track")) or 0),
+                    "climb": round(_number(row.get("baro_rate") or row.get("geom_rate")) or 0)})
+    return sorted(out, key=lambda p: -p["feet"])[:most]
+
+
+def _planes():
+    place = night_dash.PLACE.get() or night_dash._place()
+    data = _get(f"https://api.adsb.lol/v2/lat/{place['lat']}/lon/{place['lon']}/dist/{round(PLANE_MILES / 1.15)}",
+                headers={"User-Agent": "wall-display/1.0"})
+    return {"at": time.time(), "items": shape_planes(data.get("ac"))}
+
+
+# ---------- the launch's webcast ----------
+
+def _webcast():
+    """Where the next launch can be watched, when it has a YouTube webcast: {"id", "url"}."""
+    launch = night_dash.LAUNCH.value or {}
+    if not re.fullmatch(r"[0-9a-f-]{36}", str(launch.get("id") or "")):
+        return None
+    data = _get(f"https://ll.thespacedevs.com/2.3.0/launches/{launch['id']}/", timeout=15, headers=night_dash.AGENT)
+    urls = [str(video.get("url") or "") for video in data.get("vid_urls") or [] if isinstance(video, dict)]
+    return {"id": launch["id"], "url": next((url for url in urls if "youtu" in url), "")}
+
+
+# ---------- the bedroom ----------
+
+def _home():
+    out = {}
+    for key, entity in HOME.items():
+        try:
+            found = night_dash._home_state(entity)
+        except Exception:
+            out[key] = None
+            continue
+        attributes = found.get("attributes") or {}
+        out[key] = {"on": {"on": True, "off": False}.get(str(found.get("state"))),
+                    "level": round(attributes["brightness"] / 2.55) if isinstance(attributes.get("brightness"), (int, float)) else None,
+                    "rgb": attributes.get("rgb_color") if isinstance(attributes.get("rgb_color"), (list, tuple)) else None}
+    return out
+
+
+MARKET = Kept(_market, 60, retry=45, keep=24 * 3600)
+EARNINGS = Kept(_earnings, 12 * 3600, retry=1800, keep=72 * 3600)
+LAB_STATE = Kept(_lab, 300, retry=300, keep=24 * 3600)
+AGENTS = Kept(_agents, 6, retry=10, keep=60)
+PLANES = Kept(_planes, 20, retry=60, keep=120)
+HOME_STATE = Kept(_home, 6, retry=10, keep=90)
+WEBCAST = Kept(_webcast, 600, retry=600, keep=3600)
+WEBCAST_WINDOW = (-1800, 3600)     # seconds from liftoff: asked for from an hour before to half an hour after
+TICKERS, _tickers_lock = {}, threading.Lock()
+MARKET_SCREENS = ("market", "ticker", "brief")
+
+
+def snapshot(screen="", now=None, symbol=""):
+    """Everything the wall reads, in one answer. `screen` is the one the page is showing, so only what it needs
+    is kept fresh: prices while a market screen is up, aircraft while the sky is, the room while the room is."""
+    now = now or time.time()
+    want = wall.state(now)
+    night = night_dash.snapshot(now)
+    out = {key: night[key] for key in ("now", "utc_offset", "place", "weather", "launch", "iss", "room", "wake")}
+    launch = out["launch"]
+    if launch and WEBCAST_WINDOW[0] < launch["net"] - now < WEBCAST_WINDOW[1]:
+        cast = WEBCAST.get(now)
+        if cast and cast["id"] == launch.get("id"):
+            out["launch"] = {**launch, "webcast": cast["url"]}
+    out["want"] = {key: want[key] for key in ("screen", "hold", "until", "symbol", "answer", "dark", "at")}
+    # Prices are worth a look on every screen's first poll (the page decides its turns from them), then only
+    # while a screen that shows them is up.
+    out["market"] = MARKET.get(now) if screen in MARKET_SCREENS or MARKET.value is None else MARKET.value
+    out["earnings"] = EARNINGS.get(now)
+    out["lab"] = LAB_STATE.get(now)
+    out["agents"] = AGENTS.get(now)
+    if symbol:      # the page was opened on one symbol by hand (?symbol=NVDA), for a look
+        try:
+            out["want"]["symbol"] = wall.symbol_for(symbol)
+        except ValueError:
+            pass
+    out["ticker"] = ticker(out["want"]["symbol"], now) if screen == "ticker" and out["want"]["symbol"] else None
+    out["planes"] = PLANES.get(now) if screen == "sky" else None
+    out["home"] = HOME_STATE.get(now) if screen == "room" else None
+    return out
