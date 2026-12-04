@@ -36,6 +36,25 @@ class AlarmTest(unittest.TestCase):
         self.assertFalse(mw.due(at(29, 7, 15), None))           # PC woke too late: skip
         self.assertFalse(mw.due(at(31, 6, 45), None))           # Saturday
         self.assertFalse(mw.due(at(29, 6, 45), '2026-10-29'))   # already rang today
+        self.assertFalse(mw.due(at(29, 6, 45), '2026-10-29', '2026-10-29T06:40:04'))
+
+    def test_an_alarm_set_for_later_the_same_day_still_rings(self):
+        # 2026-12-03: the 6:00 alarm had rung, and a test alarm set for 22:10 that evening stayed silent.
+        Path(self.tmp.name, 'alarm.json').write_text('{"time": "06:40", "once": {"2026-10-29": "22:10"}}', encoding='utf-8')
+        self.now = datetime.datetime(2026, 10, 29, 22, 6).timestamp()
+        ready = []
+        a = mw.Alarm(self.queued.append, lambda e: self.states[e], lambda *x: None, lambda: '', lambda: self.idle,
+                     lambda: self.last_user, clock=lambda: self.now, speaker_ready=lambda: ready.append(1) or True)
+        a.saved.update(last_day='2026-10-29', last_run={'at': '2026-10-29T06:40:04'})
+        a.prepared = datetime.datetime(2026, 10, 29, 6, 40)   # the speaker was brought up for the morning's alarm
+        self.assertTrue(a.prepare())                          # and is again for this one
+        self.assertIsNone(a.poll())
+        self.now = datetime.datetime(2026, 10, 29, 22, 10, 5).timestamp()
+        self.assertEqual(a.poll(), 'woke')
+        self.last_user = self.now + 1
+        self.now += 10
+        self.assertEqual(a.poll(), 'up')
+        self.assertIsNone(a.poll())                           # once
 
     def test_wake_rings_on_the_speaker_turns_the_fan_off_and_briefs(self):
         a = self.alarm()

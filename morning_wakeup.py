@@ -249,12 +249,19 @@ def _stay_awake(on):
     ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0))
 
 
-def due(now, last_day):
-    """True when today's wake-up should fire now. `last_day` is the ISO date it last fired."""
+def due(now, last_day, last_at=None):
+    """True when today's wake-up should fire now. `last_day` is the ISO date it last fired and `last_at` the
+    moment: an alarm set for later the same day (a try-out in the evening) still rings."""
     at = wake_time(now.date())
-    if not at or last_day == now.date().isoformat():
+    if not at:
         return False
     start = datetime.datetime.combine(now.date(), at)
+    if last_day == now.date().isoformat():
+        try:
+            if datetime.datetime.fromisoformat(last_at) >= start:
+                return False
+        except (TypeError, ValueError):
+            return False
     return start <= now < start + datetime.timedelta(minutes=LATE_LIMIT_MINUTES)
 
 
@@ -299,7 +306,7 @@ class Alarm:
         now_ts = self.clock()
         now = datetime.datetime.fromtimestamp(now_ts)
         if self.woke_at is None:
-            if due(now, self.saved.get('last_day')):
+            if due(now, self.saved.get('last_day'), (self.saved.get('last_run') or {}).get('at')):
                 return self._wake(now_ts, now)
             return None
         return self._follow_up(now_ts, now)
@@ -310,16 +317,17 @@ class Alarm:
         the alarm waited, and the tone went out on a link four seconds old. True when it tried."""
         now = datetime.datetime.fromtimestamp(self.clock())
         at = wake_time(now.date())
-        if not at or not self.speaker_ready or self.woke_at is not None or self.prepared == now.date():
+        alarm = at and datetime.datetime.combine(now.date(), at)
+        if not at or not self.speaker_ready or self.woke_at is not None or self.prepared == alarm:
             return False
-        ahead = (datetime.datetime.combine(now.date(), at) - now).total_seconds()
+        ahead = (alarm - now).total_seconds()
         if not PREPARE_SECONDS[0] <= ahead <= PREPARE_SECONDS[1]:
             return False
         try:
             if self.speaker_ready():
-                self.prepared = now.date()
+                self.prepared = alarm   # the alarm, not the day: a second one the same day gets its own
             print(f"(Alarm: {ahead / 60:.0f} min to go, the speaker is "
-                  f"{'up' if self.prepared == now.date() else 'not answering yet'})", flush=True)
+                  f"{'up' if self.prepared == alarm else 'not answering yet'})", flush=True)
         except Exception as e:
             print(f"(Alarm: the speaker could not be brought up ahead of time: {e})", flush=True)
         return True
