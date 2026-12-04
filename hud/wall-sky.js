@@ -154,8 +154,10 @@ const skyScreen = {
     c.lineCap = 'round'; c.font = '600 19px Bahnschrift, "Segoe UI", sans-serif';
     flying.forEach((p, i) => {
       const [x, y] = p.xy, dx = x - p.tail[0], dy = y - p.tail[1], len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
-      const trail = c.createLinearGradient(p.tail[0], p.tail[1], x, y); trail.addColorStop(0, 'rgba(94,234,212,0)'); trail.addColorStop(1, 'rgba(94,234,212,.9)');
-      c.strokeStyle = trail; c.lineWidth = 2.5; c.beginPath(); c.moveTo(p.tail[0], p.tail[1]); c.lineTo(x, y); c.stroke();
+      // A plane passing close overhead crosses the dome fast: its trail is kept short, so it can't stripe the sky.
+      const reach = Math.min(len, 90), tx = x - ux * reach, ty = y - uy * reach;
+      const trail = c.createLinearGradient(tx, ty, x, y); trail.addColorStop(0, 'rgba(94,234,212,0)'); trail.addColorStop(1, 'rgba(94,234,212,.9)');
+      c.strokeStyle = trail; c.lineWidth = 2.5; c.beginPath(); c.moveTo(tx, ty); c.lineTo(x, y); c.stroke();
       c.fillStyle = '#5eead4'; c.beginPath(); c.moveTo(x + ux * 11, y + uy * 11); c.lineTo(x - ux * 7 - uy * 7, y - uy * 7 + ux * 7); c.lineTo(x - ux * 7 + uy * 7, y - uy * 7 - ux * 7); c.closePath(); c.fill();
       if (i < 6 && p.flight) { c.fillStyle = day > .5 ? 'rgba(6,20,40,.9)' : 'rgba(225,250,245,.95)'; c.fillText(p.flight, x + 14, y + 16); }
     });
