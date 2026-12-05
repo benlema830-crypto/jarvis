@@ -16,11 +16,21 @@ class Kept(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.capture = []      # screen sync is never really stopped or started from here
+        self.doing, self.asked = "playing", []
         for name, value in (("PATH", self.folder / "wall.json"), ("FILES", self.folder / "wall"),
-                            ("_capture", lambda on: self.capture.append(on) or True)):
+                            ("_capture", lambda on: self.capture.append(on) or True),
+                            ("_page_media", lambda ask="": self.media(ask))):      # nor is a real film asked anything
             patch = mock.patch.object(wall, name, value)
             patch.start()
             self.addCleanup(patch.stop)
+
+    def media(self, ask):
+        """Stands in for the film in a service's page: does what it is asked, unless it has nothing loaded."""
+        if ask:
+            self.asked.append(ask)
+            if self.doing:
+                self.doing = "playing" if ask == "play" else "paused"
+        return self.doing
 
 
 class WhatTheWallShows(Kept):
@@ -139,6 +149,21 @@ class WhichScreen(unittest.TestCase):
             wall.pick_screen(self.TWO)
         self.assertEqual(wall.pick_screen(self.TWO, "2")["Device"], r"\\.\DISPLAY2")
 
+    def test_following_the_projector_holds_the_displays_only_while_a_film_is_up(self):
+        held, looks = [], iter([True, False, False])
+
+        class Done(Exception):
+            pass
+
+        def nap(_, naps=[0]):
+            naps[0] += 1
+            if naps[0] > 3:
+                raise Done
+        with mock.patch.object(wall, "projector_on", lambda screens=None: True), mock.patch.object(wall, "end_closed_film", lambda: False),                 mock.patch.object(wall, "display_wanted", lambda memory: next(looks)), mock.patch.object(wall, "hold_display", held.append):
+            with self.assertRaises(Done):
+                wall.follow_projector(sleep=nap, log=lambda line: None)
+        self.assertEqual(held, [True, False])
+
     def test_following_the_projector_acts_only_when_it_changes(self):
         states = iter([False, False, True, True, False, False])   # the first is how it was at startup
         done, switched_on = [], []
@@ -152,7 +177,7 @@ class WhichScreen(unittest.TestCase):
 
         with mock.patch.object(wall, "projector_on", lambda: next(states)), \
                 mock.patch.object(wall, "open_window", lambda: done.append("open") or "opened"), \
-                mock.patch.object(wall, "close_window", lambda: done.append("close") or "closed"):
+                mock.patch.object(wall, "close_window", lambda: done.append("close") or "closed"),                 mock.patch.object(wall, "display_wanted", lambda memory: False), mock.patch.object(wall, "hold_display", lambda on: None),                 mock.patch.object(wall, "end_closed_film", lambda: False):      # the real film, if one is on, is left alone
             with self.assertRaises(StopIteration):
                 wall.follow_projector(lambda: switched_on.append(1), sleep=sleep, log=lambda _: None)
         self.assertEqual(done, ["open", "close"])
@@ -361,6 +386,36 @@ class Films(Kept):
             wall.control("play", "netflix")
             wall.control("show", "sky")
             self.assertEqual(self.capture, [False, True, False, True])
+
+    def test_a_film_paused_by_hand_is_really_resumed(self):
+        # 2026-12-04: paused with the keyboard, then "resume" to Jarvis: he said "Playing again" and nothing happened.
+        with mock.patch.object(wall, "ensure_window", lambda: "Its window is open."), mock.patch.object(wall, "close_page", lambda: False),                 mock.patch.object(wall, "open_page", lambda url: "open."):
+            wall.control("play", "netflix")
+            self.doing = "paused"                                   # by hand, in its page
+            self.assertIn("(paused)", wall.describe())
+            self.assertEqual(wall.control("resume"), "Confirmed: the film is playing again.")
+            self.assertEqual((self.asked, self.doing), (["play"], "playing"))
+            self.assertEqual(wall.control("pause"), "Confirmed: the film is paused.")
+            self.assertTrue(wall.state()["film"]["paused"])
+            self.doing = None                                       # still on the service's menu
+            self.assertIn("NOT DONE", wall.control("resume"))
+            with mock.patch.object(wall, "_page_media", lambda ask="": "paused"):      # asked, and it didn't
+                self.assertIn("NOT DONE: asked the film to play, and it is still paused", wall.control("resume"))
+
+    def test_a_film_keeps_the_displays_on_and_a_long_pause_lets_them_go(self):
+        # 2026-12-04: paused, the user left, Windows switched the displays off, the projector went to its screensaver.
+        memory = {}
+        self.assertFalse(wall.display_wanted(memory, 1000))        # no film: nothing to hold them for
+        with mock.patch.object(wall, "ensure_window", lambda: "Its window is open."), mock.patch.object(wall, "close_page", lambda: False),                 mock.patch.object(wall, "open_page", lambda url: "open."):
+            wall.control("play", "netflix")
+            self.assertTrue(wall.display_wanted(memory, 1000))
+            self.doing = "paused"
+            self.assertTrue(wall.display_wanted(memory, 1000 + 30 * 60))
+            self.assertFalse(wall.display_wanted(memory, 1000 + wall.PAUSE_HOLD + 1))
+            self.doing = "playing"
+            self.assertTrue(wall.display_wanted(memory, 1000 + wall.PAUSE_HOLD + 60))
+            wall.control("stop")
+            self.assertFalse(wall.display_wanted(memory, 1000 + wall.PAUSE_HOLD + 120))
 
     def test_a_services_page_closed_by_hand_ends_the_film(self):
         with mock.patch.object(wall, "ensure_window", lambda: "Its window is open."), mock.patch.object(wall, "close_page", lambda: False),                 mock.patch.object(wall, "open_page", lambda url: "open."), mock.patch.object(wall, "_page_windows", lambda: []):

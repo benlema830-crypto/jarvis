@@ -746,6 +746,67 @@ def _media_key():
     win32api.keybd_event(0xB3, 0, win32con.KEYEVENTF_KEYUP, 0)
 
 
+def _page_media(ask=""):
+    """What the film in a service's page is really doing, from Windows' own media controls: "playing", "paused",
+    or None when the page has nothing to play yet. `ask` "play" or "pause" asks for that first (never a toggle),
+    then answers with what it is doing after.
+
+    2026-12-04: the user paused a film by hand, later asked Jarvis to resume it, and Jarvis said "Playing again"
+    without doing anything, because the wall only knew about pauses it had made itself."""
+    import asyncio
+    from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
+    mark = re.sub(r"\W", "", PROFILE.name).lower()      # the wall browser's sessions carry its profile's name
+
+    async def look():
+        manager = await Manager.request_async()
+        session = next((s for s in manager.get_sessions() if mark in s.source_app_user_model_id.lower()), None)
+        if session is None:
+            return None
+        status = lambda: {4: "playing", 5: "paused"}.get(int(session.get_playback_info().playback_status))
+        wanted = {"play": "playing", "pause": "paused"}.get(ask)
+        if wanted and status() != wanted:
+            await (session.try_play_async() if ask == "play" else session.try_pause_async())
+            for _ in range(20):
+                if status() == wanted:
+                    break
+                await asyncio.sleep(.15)
+        return status()
+    return asyncio.run(look())
+
+
+PAUSE_HOLD = 2 * 3600      # how long a paused film keeps the projector's picture up
+
+
+def display_wanted(memory, now=None):
+    """While a film is up the PC's displays must stay on: Windows switches them off after ten idle minutes, a paused
+    film doesn't count as activity, and with its signal gone the projector goes to its own screensaver and does not
+    come back by itself (2026-12-04: the user paused a film, left, and returned to a photo montage). A film left
+    paused for two hours stops holding them. `memory` is a dict the caller keeps between looks."""
+    now = now or time.time()
+    playing = state(now)["film"]
+    if not playing:
+        memory.clear()
+        return False
+    doing = None
+    if playing["kind"] == "web":
+        try:
+            doing = _page_media()
+        except Exception:
+            pass
+    if doing is None:
+        doing = "paused" if playing.get("paused") else "playing"
+    if doing == "playing":
+        memory["since"] = now
+        return True
+    return now - memory.setdefault("since", now) < PAUSE_HOLD
+
+
+def hold_display(on):
+    """Tell Windows this thread needs the displays on (or no longer does). It holds for the calling thread only."""
+    import ctypes
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x00000002 | 0x00000001 if on else 0))
+
+
 def _capture(on):
     """Screen sync's capture off while a service's page plays, and back after (screen_sync.hold_capture has why).
     Never stops a film from starting or ending: a failure here is only said."""
@@ -771,10 +832,16 @@ def follow_projector(on_switched_on=None, every=5, sleep=time.sleep, log=print, 
     """Runs for good: the projector switched on, the wall opens on it; switched off, the wall closes. Only the
     change acts, so a wall closed or opened by hand stays that way while the projector stays as it is."""
     was = projector_on()
+    film_memory, holding = {}, False
     while True:
         sleep(every)
         try:
             now = projector_on()
+            wanted = now and display_wanted(film_memory)
+            if wanted != holding:
+                hold_display(wanted)
+                holding = wanted
+                log(f"(The displays are {'kept on for the film' if wanted else 'free to switch off again'})")
             if now and not was:
                 log(f"(Projector on: {open_window()})")
                 if on_switched_on:
@@ -798,7 +865,13 @@ def describe(data=None):
         what = "switched off (a black page)"
     elif data["hold"] and data["screen"] == "film" and data["film"]:
         playing = data["film"]
-        what = (f"playing {playing.get('title') or 'a video'}" + (" (paused)" if playing.get("paused") else "")
+        paused = playing.get("paused")
+        if playing["kind"] == "web":
+            try:      # paused or started by hand in its page: say what it is really doing
+                paused = {"paused": True, "playing": False}.get(_page_media(), paused)
+            except Exception:
+                pass
+        what = (f"playing {playing.get('title') or 'a video'}" + (" (paused)" if paused else "")
                 + (" in a page of its own" if playing["kind"] == "web" else ""))
     elif data["hold"] and data["screen"] == "page" and data["doc"]:
         doc = data["doc"]
@@ -836,8 +909,21 @@ def control(action, target="", minutes=0):
             if action == "stop":
                 close_page()
                 _capture(True)
-            elif action != "restart" and was.get("paused") != (action == "pause"):
-                _media_key()
+            elif action != "restart":
+                try:
+                    doing = _page_media("pause" if action == "pause" else "play")
+                except Exception as error:      # Windows' media controls can't be reached: the keyboard's key, as a guess
+                    if was.get("paused") != (action == "pause"):
+                        _media_key()
+                    return f"NOT CONFIRMED: sent the play/pause key, and could not check what the film is doing ({error})."
+                if doing is None:
+                    film("pause" if was.get("paused") else "resume")
+                    return ("NOT DONE: its page has nothing playing or paused yet. Pick the film there first; "
+                            "after that it can be paused and resumed from here.")
+                film("pause" if doing == "paused" else "resume")      # what is kept follows what it is really doing
+                if doing != ("paused" if action == "pause" else "playing"):
+                    return f"NOT DONE: asked the film to {'pause' if action == 'pause' else 'play'}, and it is still {doing}."
+                return "Confirmed: the film is paused." if action == "pause" else "Confirmed: the film is playing again."
         return {"pause": "Paused.", "resume": "Playing again.", "restart": "From the start.",
                 "stop": "Stopped. The wall is taking turns through its screens again."}[action]
     if action in ("next", "back", "previous", "page", "first", "last"):
