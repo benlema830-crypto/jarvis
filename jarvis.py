@@ -1698,8 +1698,11 @@ def main():
         strips_fit()
         try:      # its own idle timer off: ten quiet minutes without a picture ended in a photo montage only its remote could end
             import projector
-            if projector.answers() and not projector.stay_awake(True):
-                print("(The projector didn't confirm that its screensaver is off)", flush=True)
+            if projector.answers():
+                if not projector.stay_awake(True):
+                    print("(The projector didn't confirm that its screensaver is off)", flush=True)
+                if not projector.status()["picture"]:      # switched on by its remote after a dark night: they want a picture
+                    projector.picture(True)
         except Exception as e:
             print(f"(The projector's screensaver could not be switched off: {e})", flush=True)
 

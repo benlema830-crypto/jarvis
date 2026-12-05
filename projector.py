@@ -13,6 +13,10 @@ mode on the projector, then "allow" for this PC's key (data/projector-adb.key). 
   - its "picture off" setting is the off that can be undone from here: the screen goes dark, it stays awake and on
     the network, sound keeps playing (a tone through its speakers measured the same by microphone), and the
     setting brings the picture back. A button press sent from here did not bring it back; the setting does.
+  - "picture off" alone is a black picture with the laser still lit (the owner: "picture was just showing black").
+    Its light source has a switch of its own, /sys/class/projector/led_onoff, which its own software
+    (DangsService, read out of the projector) writes for its Bluetooth-speaker mode and which the debugging door
+    may write too. Off there, the screen measured darker through the camera. picture() uses both.
 """
 import json
 import re
@@ -29,7 +33,8 @@ TRUST = 14 * 86400                          # how long after its last answer no 
 PC_INPUT = "com.mediatek.tvinput/.hdmi.HDMIInputService/HW5"      # HDMI 1, where the PC's cable goes
 INPUT_APP = "com.mediatek.wwtv.tvcenter"    # what is in front while it shows an input
 STREAM = 3                                  # Android's media volume
-PICTURE = "power_picture_off"               # its "picture off" setting, named backwards: 1 shows the picture, 0 is dark
+PICTURE = "power_picture_off"               # its "picture off" setting, named backwards: 1 shows the picture, 0 is black
+LIGHT = "/sys/class/projector/led_onoff"    # its light source (the laser): 1 lit, 0 off
 KEYS = {"up": "DPAD_UP", "down": "DPAD_DOWN", "left": "DPAD_LEFT", "right": "DPAD_RIGHT", "ok": "DPAD_CENTER",
         "select": "DPAD_CENTER", "enter": "DPAD_CENTER", "back": "BACK", "home": "HOME", "menu": "MENU",
         "settings": "SETTINGS", "play": "MEDIA_PLAY_PAUSE", "pause": "MEDIA_PLAY_PAUSE", "mute": "VOLUME_MUTE",
@@ -105,12 +110,12 @@ def _shell(*commands, timeout=8):
     return [part.strip() for part in str(printed or "").split("@@@")]
 
 
-def _read(power, focus, volume, picture="1"):
+def _read(power, focus, volume, picture="1", light="1"):
     level = re.search(r"volume is (\d+) in range \[(\d+)\.\.(\d+)\]", volume)
     app = re.search(r" u0 ([\w.]+)", focus)
     state = re.search(r"mWakefulness=(\w+)", power)
     return {"on": True, "state": state[1].lower() if state else "",
-            "app": app[1] if app else "", "pc": bool(app) and app[1] == INPUT_APP, "picture": picture.strip() != "0",
+            "app": app[1] if app else "", "pc": bool(app) and app[1] == INPUT_APP, "picture": picture.strip() != "0" and light.strip() != "0",
             "volume": round(100 * int(level[1]) / int(level[3])) if level and int(level[3]) else None}
 
 
@@ -120,14 +125,17 @@ def status():
     if not answers():
         return {"on": False}
     return _read(*_shell("dumpsys power | grep mWakefulness=", "dumpsys window | grep mCurrentFocus",
-                         f"media volume --stream {STREAM} --get", f"settings get global {PICTURE}")[:4])
+                         f"media volume --stream {STREAM} --get", f"settings get global {PICTURE}", f"cat {LIGHT}")[:5])
 
 
 def picture(on):
-    """Its light on or off while the projector itself stays awake and reachable: dark, and able to be lit again
-    from here, which standby is not. True when the setting reads back as asked."""
-    printed = _shell(f"settings put global {PICTURE} {1 if on else 0}", "sleep 1", f"settings get global {PICTURE}")[-1]
-    return printed.strip() == ("1" if on else "0")
+    """Its picture and its light on or off while the projector itself stays awake and reachable: dark, and able to
+    be lit again from here, which standby is not. True when both read back as asked."""
+    want = "1" if on else "0"
+    steps = ((f"echo 1 > {LIGHT}", f"settings put global {PICTURE} 1") if on
+             else (f"settings put global {PICTURE} 0", "sleep 1", f"echo 0 > {LIGHT}"))
+    printed = _shell(*steps, "sleep 1", f"settings get global {PICTURE}", f"cat {LIGHT}")
+    return [part.strip() for part in printed[-2:]] == [want, want]
 
 
 def show_pc(wait=8.0, sleep=time.sleep):
@@ -212,7 +220,7 @@ def describe(now=None):
     state = {"awake": "on", "dreaming": "on, with its screensaver up", "asleep": "asleep"}.get(now["state"], now["state"])
     loud = "" if now["volume"] is None else f" Its volume is {now['volume']}%."
     if not now.get("picture", True):
-        return f"The projector is on with its picture off: dark, and it can be lit again from here.{loud}"
+        return f"The projector is on with its picture and light off: dark, and it can be lit again from here.{loud}"
     return f"The projector is {state}, showing {showing}.{loud}"
 
 
@@ -226,7 +234,7 @@ def control(action, value=""):
             return ("Confirmed: the projector is showing the PC's picture." if show_pc()
                     else "NOT CONFIRMED: the projector was told to switch to the PC's picture but doesn't report it yet.")
         if action in ("off", "dark", "picture off", "screen off"):
-            return ("Confirmed: the projector's picture is off. It is still on underneath, so it can be lit again from here."
+            return ("Confirmed: the projector's picture and light are off. It is still on underneath, so it can be lit again from here."
                     if picture(False) else "NOT CONFIRMED: the projector was told to switch its picture off but doesn't report it.")
         if action in ("on", "light", "picture on", "screen on", "wake"):
             if not answers():

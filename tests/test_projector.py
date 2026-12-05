@@ -18,7 +18,7 @@ class Reached(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.up, self.sent, self.focus, self.level, self.picture = True, [], PC, 6, "1"
+        self.up, self.sent, self.focus, self.level, self.picture, self.light = True, [], PC, 6, "1", "1"
 
         def shell(*commands, timeout=8):
             if not self.up:
@@ -33,10 +33,13 @@ class Reached(unittest.TestCase):
                     self.level = int(command.rsplit(" ", 1)[1])
                 if command.startswith("settings put global power_picture_off"):
                     self.picture = command[-1]
+                if command.startswith("echo ") and command.endswith(projector.LIGHT):
+                    self.light = command[5]
                 said.append(AWAKE if "mWakefulness" in command else self.focus if "mCurrentFocus" in command
                             else VOLUME.replace("is 6", f"is {self.level}") if "volume" in command
                             else "  mStayOn=true" if "mStayOn" in command
-                            else self.picture if command == "settings get global power_picture_off" else "")
+                            else self.picture if command == "settings get global power_picture_off"
+                            else self.light if command == "cat " + projector.LIGHT else "")
             return said
         for name, value in (("SEEN", Path(folder.name) / "seen.json"), ("_shell", shell),
                             ("answers", lambda tries=2, timeout=1.0: self.up and (projector._answered() or True))):
@@ -110,17 +113,23 @@ class WhatItShows(Reached):
 
 class DarkAndLit(Reached):
     def test_off_is_its_picture_and_on_brings_it_back(self):
-        self.assertIn("Confirmed: the projector's picture is off", projector.control("off"))
-        self.assertEqual(self.picture, "0")
-        self.assertIn("picture off: dark", projector.control("status"))
+        self.assertIn("Confirmed: the projector's picture and light are off", projector.control("off"))
+        self.assertEqual((self.picture, self.light), ("0", "0"))
+        self.assertIn("light off: dark", projector.control("status"))
         self.assertEqual(projector.control("on"), "Confirmed: the projector's picture is on.")
-        self.assertEqual(self.picture, "1")
+        self.assertEqual((self.picture, self.light), ("1", "1"))
         self.assertFalse([c for c in self.sent if "KEYCODE_SLEEP" in c])
 
     def test_putting_something_on_the_wall_lights_a_dark_projector(self):
-        self.picture = "0"
+        self.picture = self.light = "0"
         self.assertTrue(projector.show_pc())
-        self.assertEqual(self.picture, "1")
+        self.assertEqual((self.picture, self.light), ("1", "1"))
+
+    def test_a_black_picture_with_the_laser_lit_does_not_count_as_off(self):
+        self.picture = "0"
+        self.assertFalse(projector.status()["picture"])      # dark to look at...
+        projector.control("off")
+        self.assertEqual(self.light, "0")                    # ...and off puts the light out as well
 
     def test_on_cannot_undo_standby(self):
         projector.answers()
