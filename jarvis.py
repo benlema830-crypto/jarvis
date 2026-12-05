@@ -1696,6 +1696,12 @@ def main():
     def projector_switched_on():
         sound_off_projector()
         strips_fit()
+        try:      # its own idle timer off: ten quiet minutes without a picture ended in a photo montage only its remote could end
+            import projector
+            if projector.answers() and not projector.stay_awake(True):
+                print("(The projector didn't confirm that its screensaver is off)", flush=True)
+        except Exception as e:
+            print(f"(The projector's screensaver could not be switched off: {e})", flush=True)
 
     import wall
     threading.Thread(target=strips_fit, daemon=True, name="strips-fit").start()
