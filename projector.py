@@ -1,0 +1,241 @@
+"""The bedroom projector itself: its input, its standby, its volume and its remote, from this PC.
+
+The wall (wall.py) is only the PC's picture; this is the Dangbei Mars Pro that shows it. Asked for 2026-12-05 ("how
+can we get you into the projector so you can change it to what we need"), after a paused film ended in the
+projector's own photo montage and nothing on the PC could bring the PC's picture back.
+
+It is reached over Wi-Fi through Android's debugging door (ADB, port 5555). The owner opened it that night: developer
+mode on the projector, then "allow" for this PC's key (data/projector-adb.key). Measured the same night:
+  - switching it to the PC's input works;
+  - standby works, but in standby it leaves the Wi-Fi, so nothing sent from here wakes it: only its remote does;
+  - in standby Windows still lists it as a screen, so whether it answers here is the only way to know it is on.
+"""
+import json
+import re
+import socket
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+ADDRESS, PORT = "192.168.0.201", 5555       # on Wi-Fi; the router hands the address out and may change it
+KEY = Path(__file__).resolve().parent / "data" / "projector-adb.key"      # the key it was told to always allow
+SEEN = KEY.with_name("projector-seen.json")
+TRUST = 14 * 86400                          # how long after its last answer no answer is taken to mean "off"
+PC_INPUT = "com.mediatek.tvinput/.hdmi.HDMIInputService/HW5"      # HDMI 1, where the PC's cable goes
+INPUT_APP = "com.mediatek.wwtv.tvcenter"    # what is in front while it shows an input
+STREAM = 3                                  # Android's media volume
+KEYS = {"up": "DPAD_UP", "down": "DPAD_DOWN", "left": "DPAD_LEFT", "right": "DPAD_RIGHT", "ok": "DPAD_CENTER",
+        "select": "DPAD_CENTER", "enter": "DPAD_CENTER", "back": "BACK", "home": "HOME", "menu": "MENU",
+        "settings": "SETTINGS", "play": "MEDIA_PLAY_PAUSE", "pause": "MEDIA_PLAY_PAUSE", "mute": "VOLUME_MUTE",
+        "louder": "VOLUME_UP", "quieter": "VOLUME_DOWN"}
+_lock = threading.Lock()
+_seen = [0.0]                               # when it last answered, as far as this process knows
+
+
+class Unreachable(RuntimeError):
+    """It did not take the command: in standby, off the network, or no longer allowing this PC."""
+
+
+def answers(tries=2, timeout=1.0):
+    """Its debugging door takes a connection, so it is switched on (in standby it is off the network)."""
+    for _ in range(tries):
+        try:
+            socket.create_connection((ADDRESS, PORT), timeout).close()
+        except OSError:
+            continue
+        _answered()
+        return True
+    return False
+
+
+def _answered():
+    now = time.time()
+    if now - _seen[0] > 3600:               # kept on disk so a restarted Jarvis still knows the door works
+        try:
+            SEEN.write_text(json.dumps({"at": now}), encoding="utf-8")
+        except OSError:
+            pass
+    _seen[0] = now
+
+
+def known(now=None):
+    """It has answered here in the last two weeks, so silence means it is off, not that the door never worked."""
+    try:
+        return (now or time.time()) - json.loads(SEEN.read_text(encoding="utf-8"))["at"] < TRUST
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def off(grace=0.0):
+    """True only when it is known to be switched off: it answered before and doesn't now. `grace` forgives that
+    many seconds of silence since its last answer, so a moment of bad Wi-Fi is not taken for the power button."""
+    if answers() or not known():
+        return False
+    return time.time() - _seen[0] > grace
+
+
+def _shell(*commands, timeout=8):
+    """Run commands on the projector in one go; what each printed, in order."""
+    from adb_shell.adb_device import AdbDeviceTcp
+    from adb_shell.auth.sign_pythonrsa import PythonRSASigner
+    with _lock:
+        device = AdbDeviceTcp(ADDRESS, PORT, default_transport_timeout_s=timeout)
+        try:
+            key = PythonRSASigner(Path(str(KEY) + ".pub").read_text(), KEY.read_text())
+            device.connect(rsa_keys=[key], auth_timeout_s=4)
+            printed = device.shell("; echo @@@; ".join(commands), read_timeout_s=timeout)
+        except Exception as error:
+            if not answers(tries=1):
+                raise Unreachable(f"The projector doesn't answer at {ADDRESS}: it is in standby or switched off "
+                                  "(or the router gave it a new address).") from error
+            raise Unreachable("The projector answers but didn't take the command: its 'Allow USB debugging' box "
+                              f"may be waiting on its screen for 'Always allow' ({type(error).__name__}).") from error
+        finally:
+            try:
+                device.close()
+            except Exception:
+                pass
+    _answered()
+    return [part.strip() for part in str(printed or "").split("@@@")]
+
+
+def _read(power, focus, volume):
+    level = re.search(r"volume is (\d+) in range \[(\d+)\.\.(\d+)\]", volume)
+    app = re.search(r" u0 ([\w.]+)", focus)
+    state = re.search(r"mWakefulness=(\w+)", power)
+    return {"on": True, "state": state[1].lower() if state else "",
+            "app": app[1] if app else "", "pc": bool(app) and app[1] == INPUT_APP,
+            "volume": round(100 * int(level[1]) / int(level[3])) if level and int(level[3]) else None}
+
+
+def status():
+    """What it is doing: {"on": False} in standby; otherwise awake, dreaming (its screensaver) or asleep, the app in
+    front, whether that is the PC's picture, and its volume as a percentage."""
+    if not answers():
+        return {"on": False}
+    return _read(*_shell("dumpsys power | grep mWakefulness=", "dumpsys window | grep mCurrentFocus",
+                         f"media volume --stream {STREAM} --get")[:3])
+
+
+def show_pc(wait=8.0, sleep=time.sleep):
+    """Bring the PC's picture up, out of its home screen, an app or its screensaver. True once it is in front."""
+    now = status()
+    if not now["on"]:
+        raise Unreachable(f"The projector doesn't answer at {ADDRESS}: it is in standby or switched off.")
+    if now["pc"] and now["state"] == "awake":
+        return True
+    _shell("input keyevent KEYCODE_WAKEUP",
+           f"am start -a android.intent.action.VIEW -d content://android.media.tv/passthrough/{quote(PC_INPUT, safe='')}")
+    until = time.time() + wait
+    while time.time() < until:
+        sleep(1)
+        if status().get("pc"):
+            return True
+    return False
+
+
+def standby(wait=20.0, sleep=time.sleep):
+    """Put it in standby. True once it has left the network. Nothing sent from here wakes it again."""
+    try:
+        _shell("input keyevent KEYCODE_SLEEP", timeout=4)
+    except Unreachable:
+        pass                                # going down mid-answer is what this command looks like
+    until = time.time() + wait
+    while time.time() < until:
+        sleep(2)
+        if not answers(tries=1):
+            _seen[0] = 0.0                  # known off from now, not after the grace
+            return True
+    return False
+
+
+def volume(percent=None, at_least=None):
+    """Its own volume, 0 to 100: read it, set it, or raise it to a floor. What it is afterwards."""
+    span = re.search(r"volume is (\d+) in range \[(\d+)\.\.(\d+)\]", _shell(f"media volume --stream {STREAM} --get")[0])
+    if not span:
+        raise RuntimeError("The projector didn't say what its volume is.")
+    now, top = int(span[1]), int(span[3])
+    want = now
+    if percent is not None:
+        want = round(top * max(0, min(100, int(percent))) / 100)
+    if at_least is not None:
+        want = max(want, -(-top * int(at_least) // 100))
+    if want != now:
+        _shell(f"media volume --stream {STREAM} --set {want}")
+        span = re.search(r"volume is (\d+)", _shell(f"media volume --stream {STREAM} --get")[0])
+        now = int(span[1]) if span else want
+    return round(100 * now / top)
+
+
+def press(names):
+    """Presses of its remote, in order: "home", "back", "down down ok". ValueError names a key it doesn't have."""
+    wanted = re.findall(r"[a-z_]+", str(names).lower())
+    unknown = [name for name in wanted if name not in KEYS]
+    if unknown or not wanted:
+        raise ValueError(f"No such remote key: {', '.join(unknown) or names!r}. There are: {', '.join(sorted(KEYS))}.")
+    _shell("input keyevent " + " ".join("KEYCODE_" + KEYS[name] for name in wanted), timeout=4 + 2 * len(wanted))
+    return wanted
+
+
+def stay_awake(on=True):
+    """Its own idle timer off (or back on): left alone for ten minutes without a picture it starts a photo montage
+    that only its remote ends. True when the projector reports the setting took."""
+    printed = _shell(f"settings put global stay_on_while_plugged_in {3 if on else 0}", "sleep 1",
+                     "dumpsys power | grep mStayOn=")[-1]
+    return ("mStayOn=true" in printed) == bool(on)
+
+
+# ---------- what Jarvis says ----------
+
+def describe(now=None):
+    now = status() if now is None else now
+    if not now["on"]:
+        return ("The projector doesn't answer: it is in standby or switched off. Only its remote can switch it on."
+                if known() else f"The projector has never answered at {ADDRESS}, so nothing is known about it.")
+    showing = "the PC's picture" if now["pc"] else f"its own screens ({now['app'] or 'unknown app'}), not the PC's picture"
+    state = {"awake": "on", "dreaming": "on, with its screensaver up", "asleep": "asleep"}.get(now["state"], now["state"])
+    loud = "" if now["volume"] is None else f" Its volume is {now['volume']}%."
+    return f"The projector is {state}, showing {showing}.{loud}"
+
+
+def control(action, value=""):
+    """One request from Jarvis, answered in words that say what was confirmed."""
+    action, value = str(action or "").strip().lower(), str(value or "").strip().lower()
+    try:
+        if action in ("status", "state", ""):
+            return describe()
+        if action in ("pc", "hdmi", "computer", "wall", "input"):
+            return ("Confirmed: the projector is showing the PC's picture." if show_pc()
+                    else "NOT CONFIRMED: the projector was told to switch to the PC's picture but doesn't report it yet.")
+        if action in ("standby", "off", "sleep"):
+            return ("Confirmed: the projector is in standby. Only its remote can switch it back on."
+                    if standby() else "NOT CONFIRMED: the projector was told to go to standby but still answers.")
+        if action == "volume":
+            if value in ("", "status"):
+                return f"The projector's volume is {volume()}%."
+            if value in ("mute", "unmute"):
+                press("mute")
+                return "Mute was pressed on the projector."
+            number = re.search(r"\d+", value)
+            if value in ("up", "louder", "down", "quieter"):
+                target = volume() + (10 if value in ("up", "louder") else -10)
+            elif number:
+                target = int(number[0])
+            else:
+                return "NOT DONE: say a volume from 0 to 100, up, down or mute."
+            return f"Confirmed: the projector's volume is {volume(target)}%."
+        if action in ("key", "keys", "press", "remote"):
+            return f"Pressed on the projector: {', '.join(press(value))}. {describe()}"
+        if action == "home":
+            press("home")
+            return "Home was pressed. " + describe()
+        if action in ("screensaver", "stay awake", "stay_awake"):
+            awake = value not in ("on", "allow", "back")
+            done = stay_awake(awake)
+            said = ("stays on with no screensaver until it is switched off" if awake
+                    else "starts its screensaver after ten idle minutes again")
+            return f"Confirmed: the projector {said}." if done else f"NOT CONFIRMED: the projector didn't report that it {said}."
+        return "NOT DONE: the projector takes status, pc, standby, volume, key, home and screensaver."
+    except (Unreachable, ValueError, RuntimeError) as error:
+        return f"NOT DONE: {error}"

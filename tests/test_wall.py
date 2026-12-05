@@ -19,7 +19,8 @@ class Kept(unittest.TestCase):
         self.doing, self.asked = "playing", []
         for name, value in (("PATH", self.folder / "wall.json"), ("FILES", self.folder / "wall"),
                             ("_capture", lambda on: self.capture.append(on) or True),
-                            ("_page_media", lambda ask="": self.media(ask))):      # nor is a real film asked anything
+                            ("_page_media", lambda ask="": self.media(ask)),       # nor is a real film asked anything
+                            ("_on_the_projector", lambda: "")):                    # nor the real projector switched
             patch = mock.patch.object(wall, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -159,7 +160,7 @@ class WhichScreen(unittest.TestCase):
             naps[0] += 1
             if naps[0] > 3:
                 raise Done
-        with mock.patch.object(wall, "projector_on", lambda screens=None: True), mock.patch.object(wall, "end_closed_film", lambda: False),                 mock.patch.object(wall, "display_wanted", lambda memory: next(looks)), mock.patch.object(wall, "hold_display", held.append):
+        with mock.patch.object(wall, "projector_lit", lambda: True), mock.patch.object(wall, "end_closed_film", lambda: False),                 mock.patch.object(wall, "display_wanted", lambda memory: next(looks)), mock.patch.object(wall, "hold_display", held.append):
             with self.assertRaises(Done):
                 wall.follow_projector(sleep=nap, log=lambda line: None)
         self.assertEqual(held, [True, False])
@@ -175,7 +176,7 @@ class WhichScreen(unittest.TestCase):
             if sleep.n > 5:
                 raise StopIteration
 
-        with mock.patch.object(wall, "projector_on", lambda: next(states)), \
+        with mock.patch.object(wall, "projector_lit", lambda: next(states)), \
                 mock.patch.object(wall, "open_window", lambda: done.append("open") or "opened"), \
                 mock.patch.object(wall, "close_window", lambda: done.append("close") or "closed"),                 mock.patch.object(wall, "display_wanted", lambda memory: False), mock.patch.object(wall, "hold_display", lambda on: None),                 mock.patch.object(wall, "end_closed_film", lambda: False):      # the real film, if one is on, is left alone
             with self.assertRaises(StopIteration):

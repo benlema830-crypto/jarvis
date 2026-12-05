@@ -1,0 +1,157 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import projector
+import wall
+
+AWAKE = "  mWakefulness=Awake"
+PC = "  mCurrentFocus=Window{c486763 u0 com.mediatek.wwtv.tvcenter/com.mediatek.wwtv.tvcenter.nav.TurnkeyUiMainActivity}"
+HOME = "  mCurrentFocus=Window{adf5122 u0 com.android.tv.settings/com.android.tv.settings.MainSettings}"
+VOLUME = "[v] will control stream=3 (STREAM_MUSIC)\n[v] volume is 6 in range [0..15]"
+
+
+class Reached(unittest.TestCase):
+    """The projector here is a stand-in: `self.up` is whether it answers, `self.sent` what it was told."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.up, self.sent, self.focus, self.level = True, [], PC, 6
+
+        def shell(*commands, timeout=8):
+            if not self.up:
+                raise projector.Unreachable("The projector doesn't answer.")
+            self.sent.extend(commands)
+            projector._answered()
+            said = []
+            for command in commands:
+                if "am start" in command:
+                    self.focus = PC
+                if "--set" in command:
+                    self.level = int(command.rsplit(" ", 1)[1])
+                said.append(AWAKE if "mWakefulness" in command else self.focus if "mCurrentFocus" in command
+                            else VOLUME.replace("is 6", f"is {self.level}") if "volume" in command
+                            else "  mStayOn=true" if "mStayOn" in command else "")
+            return said
+        for name, value in (("SEEN", Path(folder.name) / "seen.json"), ("_shell", shell),
+                            ("answers", lambda tries=2, timeout=1.0: self.up and (projector._answered() or True))):
+            patch = mock.patch.object(projector, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        projector._seen[0] = 0.0
+
+
+class OnOrOff(Reached):
+    def test_one_that_never_answered_is_not_called_off(self):
+        self.up = False
+        self.assertFalse(projector.off())
+
+    def test_silence_after_it_has_answered_means_off(self):
+        self.assertFalse(projector.off())
+        self.up = False
+        self.assertFalse(projector.off(grace=30))      # a moment of bad Wi-Fi is forgiven
+        projector._seen[0] -= 31
+        self.assertTrue(projector.off(grace=30))
+
+    def test_a_restarted_jarvis_still_knows_the_door_worked(self):
+        projector.answers()
+        self.up, projector._seen[0] = False, 0.0
+        self.assertTrue(projector.known())
+        self.assertTrue(projector.off(grace=30))
+
+    def test_an_old_answer_is_not_trusted_for_ever(self):
+        projector.answers()
+        self.assertFalse(projector.known(now=projector._seen[0] + projector.TRUST + 1))
+
+    def test_in_standby_windows_still_has_it_but_it_is_not_lit(self):
+        with mock.patch.object(wall, "projector_on", lambda screens=None: True):
+            self.assertTrue(wall.projector_lit())
+            self.up, projector._seen[0] = False, 0.0
+            self.assertFalse(wall.projector_lit())
+        with mock.patch.object(wall, "projector_on", lambda screens=None: False):
+            self.up = True
+            self.assertFalse(wall.projector_lit())
+
+
+class WhatItShows(Reached):
+    def test_status_reads_its_state_its_picture_and_its_volume(self):
+        self.assertEqual(projector.status(), {"on": True, "state": "awake", "app": "com.mediatek.wwtv.tvcenter",
+                                               "pc": True, "volume": 40})
+        self.up = False
+        self.assertEqual(projector.status(), {"on": False})
+
+    def test_already_on_the_pc_nothing_is_sent(self):
+        self.assertTrue(projector.show_pc())
+        self.assertFalse([c for c in self.sent if "am start" in c])
+
+    def test_off_its_home_screen_to_the_pc(self):
+        self.focus = HOME
+        self.assertTrue(projector.show_pc(sleep=lambda s: None))
+        self.assertTrue([c for c in self.sent if "am start" in c and "HDMIInputService%2FHW5" in c])
+
+    def test_what_is_put_on_the_wall_brings_the_projector_to_the_pc(self):
+        self.focus = HOME
+        with mock.patch.object(wall, "projector_on", lambda screens=None: True), mock.patch.object(projector.time, "sleep", lambda s: None):
+            self.assertEqual(wall._on_the_projector(), "")
+            self.assertEqual(self.focus, PC)
+            self.up = False
+            self.assertIn("NOT CONFIRMED", wall._on_the_projector())
+
+    def test_a_projector_never_reached_adds_nothing_to_the_wall(self):
+        self.up = False
+        with mock.patch.object(wall, "projector_on", lambda screens=None: True):
+            self.assertEqual(wall._on_the_projector(), "")
+
+
+class TheRemote(Reached):
+    def test_volume_is_a_percentage_of_its_own_scale(self):
+        self.assertEqual(projector.volume(), 40)
+        self.assertEqual(projector.volume(100), 100)
+        self.assertEqual(self.level, 15)
+
+    def test_a_floor_raises_it_and_never_lowers_it(self):
+        self.assertEqual(projector.volume(at_least=40), 40)
+        self.assertFalse([c for c in self.sent if "--set" in c])
+        self.level = 1
+        self.assertEqual(projector.volume(at_least=40), 40)
+        self.assertEqual(self.level, 6)
+
+    def test_buttons_go_in_order_and_an_unknown_one_is_refused(self):
+        self.assertEqual(projector.press("down, down ok"), ["down", "down", "ok"])
+        self.assertEqual(self.sent[-1], "input keyevent KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER")
+        with self.assertRaises(ValueError):
+            projector.press("eject")
+
+    def test_standby_is_confirmed_by_its_silence(self):
+        naps = []
+
+        def nap(seconds):
+            naps.append(seconds)
+            self.up = False
+        self.assertTrue(projector.standby(sleep=nap))
+        self.assertIn("input keyevent KEYCODE_SLEEP", self.sent)
+        self.assertTrue(projector.off(grace=30))       # known off at once, not after the grace
+
+
+class WhatJarvisSays(Reached):
+    def test_the_words_say_what_was_confirmed(self):
+        self.assertEqual(projector.control("status"), "The projector is on, showing the PC's picture. Its volume is 40%.")
+        self.assertEqual(projector.control("volume", "up"), "Confirmed: the projector's volume is 53%.")
+        self.assertIn("Confirmed", projector.control("pc"))
+        self.assertIn("Confirmed", projector.control("screensaver", "off"))
+        self.assertIn("NOT DONE", projector.control("volume", "loud"))
+        self.assertIn("NOT DONE", projector.control("key", "eject"))
+        self.assertIn("NOT DONE", projector.control("dance"))
+
+    def test_in_standby_it_says_so_and_that_only_the_remote_wakes_it(self):
+        projector.answers()
+        self.up = False
+        self.assertIn("Only its remote", projector.control("status"))
+        self.assertIn("NOT DONE", projector.control("pc"))
+        self.assertIn("NOT DONE", projector.control("volume", "40"))
+
+
+if __name__ == "__main__":
+    unittest.main()

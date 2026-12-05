@@ -179,6 +179,29 @@ def movie_night(action: str, play: str = "", lights: str = "sync", sound: str = 
 
 
 @beta_tool(eager_input_streaming=True)
+def projector(action: str, value: str = "") -> str:
+    """The bedroom projector itself (not what is on it: that is the wall tool): which input it shows, its standby,
+    its own volume, its screensaver and its remote's buttons. Use it for "switch the projector to the PC", "the
+    projector is showing a photo montage", "turn the projector off", "projector volume to 40", "turn the projector
+    up", "press home on the projector", "is the projector on?".
+
+    Args:
+        action: status (on or in standby, what it shows, its volume), pc (bring the PC's picture up, out of its home
+            screen, an app or its screensaver), standby (switch it off), volume, key (press buttons of its
+            remote), home (its own home screen and apps), or screensaver.
+        value: For volume: a number from 0 to 100, up, down or mute. For key: the buttons in order, from up, down,
+            left, right, ok, back, home, menu, settings, play, mute ("down down ok"). For screensaver: off (it
+            stays on with no screensaver, the usual setting) or on.
+
+    It cannot be switched on from here: in standby it leaves the network, and only its remote wakes it. Tell them
+    so before a standby they may not expect, and when it doesn't answer. Say only what the result reports;
+    NOT CONFIRMED and NOT DONE must be passed on.
+    """
+    import projector as the_projector
+    return the_projector.control(action, value)
+
+
+@beta_tool(eager_input_streaming=True)
 def wall(action: str, target: str = "", minutes: int = 0) -> str:
     """The wall: the big full-screen display on the bedroom projector. Left alone it takes turns through its
     screens to suit the hour; this holds it on one, plays a video on it, turns a document's pages, moves one of
@@ -2323,7 +2346,7 @@ def response_style(settings: str = '{}') -> str:
     return json.dumps(response_settings.update(changes) if changes else response_settings.read())
 
 
-TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, movie_night, wall, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
+TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, movie_night, wall, projector, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
          look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder, set_alarm,

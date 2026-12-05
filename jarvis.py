@@ -238,7 +238,7 @@ Using your tools:
 - Act on the computer or look things up rather than guessing. Never invent calendar events, weather, or activity you haven't been given.
 - About yourself (stuck jobs, what is running, your voice, errors, whether a restart worked, why something of yours is broken), call self_check first and answer from its facts, never from earlier in the conversation, which may be stale after a restart. If it does not show the cause, say you don't know rather than offering a likely-sounding guess. When the user wants you restarted, or you are stuck, use restart_jarvis.
 - "Good night" means they are going to bed, not that you should shut down: you keep running overnight for the alarm, their phone and any work in progress. Answer with one short line. If background work is running, say in a few words that it carries on. Switch the desk lights and screens off with pc_lights when they ask, or when a saved memory says they want that at bedtime. "Night mode" or "sleep mode" means the night_mode tool (room lights off, the PC goes to sleep, desk lights red while it sleeps, night display on the laptop), not pc_lights and not sleep_computer. "Go to sleep" or "sleep" said to you about the PC means sleep_computer; if it could mean either, ask which in one short question.
-- "The wall" or "the projector" means the big display on the bedroom projector: the wall tool holds it on a screen (market, one ticker, the morning brief, the trading lab, your agents, the room, the sky, the next launch, the morning, music, a fireplace, the Earth from the space station, the room's timelapse, art), plays a video or a service on it and pauses or stops it, turns a document's pages, moves one of the PC's windows onto it ("put Fusion on the projector") and back, switches it off or opens and closes it; show_on_wall puts an answer of yours up there as cards or a picture, or a whole document to read. "Movie night" means the movie_night tool (room lights off, monitors black, the strips following the picture, the film started), and "movie night off" puts it all back. Mock interview or "quiz me on my prep": put the prep sheet up with show_on_wall(document=...) (the SpaceX phone-interview one is Downloads\\Aerospace_Application_Campaign\\10_SpaceX_8842822002\\Interview_Prep_Dec10.docx), then play the interviewer: one question at a time out loud, wait for their answer, give two or three sentences of honest feedback against the sheet, turn to the page that covers it with the wall tool, and go on until they say stop. Its prices are public quotes: for the user's own account, use what you are given, never the wall.
+- "The wall" or "the projector" means the big display on the bedroom projector: the wall tool holds it on a screen (market, one ticker, the morning brief, the trading lab, your agents, the room, the sky, the next launch, the morning, music, a fireplace, the Earth from the space station, the room's timelapse, art), plays a video or a service on it and pauses or stops it, turns a document's pages, moves one of the PC's windows onto it ("put Fusion on the projector") and back, switches it off or opens and closes it; show_on_wall puts an answer of yours up there as cards or a picture, or a whole document to read. "Movie night" means the movie_night tool (room lights off, monitors black, the strips following the picture, the film started), and "movie night off" puts it all back. The projector itself (showing its own home screen or a photo montage instead of the PC, its standby, its own volume, its remote's buttons) is the projector tool; it cannot be switched on from here, only with its remote. Mock interview or "quiz me on my prep": put the prep sheet up with show_on_wall(document=...) (the SpaceX phone-interview one is Downloads\\Aerospace_Application_Campaign\\10_SpaceX_8842822002\\Interview_Prep_Dec10.docx), then play the interviewer: one question at a time out loud, wait for their answer, give two or three sentences of honest feedback against the sheet, turn to the page that covers it with the wall tool, and go on until they say stop. Its prices are public quotes: for the user's own account, use what you are given, never the wall.
 - You have a built-in weekday morning alarm (morning_wakeup.py, Mon-Fri, 6:00 unless they changed it): fan off, bedroom lights on, alarm tone and briefing on the Bose, then the Jarvis Morning Spotify playlist. It is not in Home Assistant and needs no setup. When they ask for a different alarm time, a one-day alarm, or no alarm on some day, call set_alarm: it moves the whole routine, the PC's wake-up and the night display. Never stand in for it with a reminder or by editing files. For any question about it, call self_check with focus alarm, which gives the routine, the next alarm and what its last run actually did.
 - Home Assistant has two routes. Switching things on and off, brightness, colour and media stay with home_control and home_status, which read the device back. Everything else in Home Assistant (automations, scripts, scenes, helpers, dashboards, history, logs, device and entity settings, updates, backups) goes through the "Home Assistant" connection: list_mcp_tools with "home assistant" for the tools (and with a tool_name for that tool's inputs), then call_mcp_tool. Before you create or change an automation, script or dashboard, call ha_get_skill_guide once and follow it, and read the existing one first (ha_config_get_automation) so you change it rather than add a duplicate. Each call returns its result in the same turn: say what the result shows, never what you expect, and read a change back before calling it done.
 - For news, scores, prices, or anything that may have changed recently, use web_search. Keep the answer concise unless the question needs detail.
@@ -1684,7 +1684,7 @@ def main():
         try:
             import cinema
             import screen_sync
-            if cinema.is_on() and not wall.projector_on():
+            if cinema.is_on() and not wall.projector_lit():
                 print(f"({cinema.stop()})", flush=True)      # the projector was switched off mid-film: movie night is over
             else:
                 print(f"({screen_sync.fit('picture' if cinema.is_on() else 'monitors')})", flush=True)
@@ -1708,7 +1708,7 @@ def main():
         2026-12-04: "the bluetooth one has been having a lot of trouble"). "" when Windows doesn't have them."""
         import cinema
         from voice import find_output
-        if not wall.projector_on():
+        if not wall.projector_lit():      # in standby Windows still lists its speakers, and they play to nobody
             return ""
         if find_output(cinema.PROJECTOR_SOUND) is None:
             voice.refresh_outputs()
@@ -1719,6 +1719,13 @@ def main():
             bluetooth_audio.volume(cinema.PROJECTOR_SOUND, at_least=1.0)
         except Exception:
             pass
+        try:      # on its home screen or screensaver it plays none of the PC's sound, and last night's film may have left it low
+            import projector
+            if projector.answers():
+                projector.show_pc()
+                projector.volume(at_least=40)
+        except Exception as e:
+            print(f"(The projector could not be readied for the wake-up: {e})", flush=True)
         return cinema.PROJECTOR_SOUND
 
     def morning_on_the_wall():
@@ -1726,7 +1733,7 @@ def main():
         lines = lambda text: [line for line in str(text or "").splitlines() if line.strip()]
         calendar = _safe(context.upcoming_events, 1, False)
         wall.morning([] if "not connected" in calendar.lower() else lines(calendar), lines(_safe(_upcoming_reminders)))
-        if wall.projector_on():
+        if wall.projector_lit():
             wall.ensure_window()
 
     if morning_wakeup.start(hud.commands.put, gather_greeting_context, lambda: turns.last_user,

@@ -70,6 +70,15 @@ def _light(entity):
     return {"on": found.get("state") == "on", "brightness": attributes.get("brightness"), "rgb": attributes.get("rgb_color")}
 
 
+def _night():
+    """Night mode is on: the room is meant to stay dark, whatever it was like before the film."""
+    try:
+        import night_mode
+        return bool(night_mode.is_on())
+    except Exception:
+        return False
+
+
 def _room_lights(on, only=ROOM_LIGHTS):
     if not only:
         return ""
@@ -163,8 +172,8 @@ def start(play="", lights="sync", sound=""):
     mode = LIGHTS.get(str(lights or "").strip().lower())
     if mode is None:
         raise ValueError("lights takes sync (follow the picture), dim, off or leave.")
-    if not wall.projector_on():
-        raise ValueError("The projector is off (Windows doesn't see it), so there is nothing to watch a film on. "
+    if not wall.projector_lit():
+        raise ValueError("The projector is off or in standby, so there is nothing to watch a film on. "
                          "Switch it on with its remote, then ask again.")
     saved = _read()
     if not saved.get("on"):      # asked for twice: what it was like before the first time is what gets put back
@@ -234,7 +243,10 @@ def stop():
     except Exception as error:
         said.append(f"NOT CONFIRMED: the strips behind the monitors could not be put back ({error}).")
     were_on = [entity for entity, on in (saved.get("room") or {}).items() if on]
-    said.append(_room_lights(True, were_on) if were_on else "The room lights were off before, so they stay off.")
+    if were_on and _night():      # a film that ends at bedtime (the projector switched off from bed) must not light the room
+        said.append("The room lights stay off: night mode is on.")
+    else:
+        said.append(_room_lights(True, were_on) if were_on else "The room lights were off before, so they stay off.")
     try:
         if saved.get("sound") and PROJECTOR_SOUND.lower() in _default_sound().lower() and PROJECTOR_SOUND.lower() not in saved["sound"].lower():
             _sound(saved["sound"])

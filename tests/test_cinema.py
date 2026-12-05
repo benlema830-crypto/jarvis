@@ -16,7 +16,7 @@ class MovieNight(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.did = []
         self.lit = {"light.ceiling_light": True, "light.bedroom_lamp": False, cinema.DESK: True}
-        self.syncing, self.projector, self.film = True, True, None
+        self.syncing, self.projector, self.film, self.night = True, True, None, False
 
         def home(method, path, body=None):
             if method == "GET":
@@ -36,12 +36,12 @@ class MovieNight(unittest.TestCase):
             return f"{action} {target}".strip() + "."
 
         for owner, name, stand_in in (
-                (cinema, "PATH", Path(folder.name) / "movie-night.json"), (cinema, "_home", home),
+                (cinema, "PATH", Path(folder.name) / "movie-night.json"), (cinema, "_home", home), (cinema, "_night", lambda: self.night),
                 (cinema, "_sync_running", lambda: self.syncing), (cinema, "_default_sound", lambda: "Speakers (Bose)"),
                 (cinema, "_monitors", lambda dark: self.did.append(("monitors", dark)) or ("black." if dark else "back.")),
                 (cinema, "_sound", lambda name: self.did.append(("sound", name)) or True),
                 (screen_sync, "fit", lambda aim="monitors", projector=None: self.did.append(("fit", aim)) or f"fit {aim}."),
-                (screen_sync, "control", sync), (wall, "projector_on", lambda screens=None: self.projector),
+                (screen_sync, "control", sync), (wall, "projector_lit", lambda: self.projector),
                 (wall, "control", played), (wall, "state", lambda now=None: {"film": self.film}),
                 (wall, "describe", lambda: "The wall is playing.")):
             patch = mock.patch.object(owner, name, stand_in)
@@ -62,6 +62,12 @@ class MovieNight(unittest.TestCase):
         self.assertEqual((self.lit["light.bedroom_lamp"], self.film, cinema.is_on()), (False, None, False))
         self.assertEqual([d for d in self.did if d[0] in ("fit", "monitors")], [("monitors", False), ("fit", "monitors")])
         self.assertEqual(cinema.control("off"), "Movie night wasn't on, so nothing changed.")
+
+    def test_ending_at_bedtime_leaves_the_room_dark(self):
+        cinema.control("on")
+        self.night = True
+        self.assertIn("The room lights stay off: night mode is on.", cinema.control("off"))
+        self.assertFalse(self.lit["light.ceiling_light"])
 
     def test_asked_twice_it_still_puts_back_how_the_room_was_first(self):
         cinema.start()

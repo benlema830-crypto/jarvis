@@ -489,8 +489,39 @@ def _screens():
 
 
 def projector_on(screens=None):
-    """Windows has the projector as a screen: it is plugged in and switched on."""
+    """Windows has the projector as a screen: it is plugged in. In standby it still is one (measured 2026-12-05 over
+    the optical HDMI cable), so this is where a window can go, not whether anyone can see it: projector_lit."""
     return any(PROJECTOR in s.get("Id", "") for s in (_screens() if screens is None else screens))
+
+
+LIT_GRACE = 30      # seconds without an answer before the projector counts as switched off (Wi-Fi has its moments)
+
+
+def projector_lit():
+    """The projector is a screen of this PC and is not known to be in standby (projector.off has what "known"
+    means: one that has never answered here is taken at Windows' word)."""
+    if not projector_on():
+        return False
+    try:
+        import projector
+        return not projector.off(LIT_GRACE)
+    except Exception:
+        return True
+
+
+def _on_the_projector():
+    """What was just put on the wall has to be what the projector shows: bring it off its home screen, an app or
+    its screensaver to the PC's picture. Words to add to the answer: none when that is so, or when the wall is
+    not on the projector or the projector has never been reachable."""
+    try:
+        import projector
+        if not projector_on() or not (projector.answers() or projector.known()):
+            return ""
+        if not projector.answers():
+            return " NOT CONFIRMED: the projector itself is in standby or off, so nobody sees it until its remote switches it on."
+        return "" if projector.show_pc() else " NOT CONFIRMED: the projector has not switched to the PC's picture yet."
+    except Exception as error:
+        return f" NOT CONFIRMED: the projector could not be switched to the PC's picture ({error})."
 
 
 def pick_screen(screens, target=""):
@@ -544,9 +575,9 @@ def open_window(target=""):
 def ensure_window():
     """Open the window if it is not open, so that showing something shows it. Words for what happened."""
     if window_open():
-        return "Its window is open."
+        return "Its window is open." + _on_the_projector()
     try:
-        return open_window()
+        return open_window() + _on_the_projector()
     except Exception as error:      # what was asked for is set either way; say that it can't be seen yet
         return f"NOT CONFIRMED: its window could not be opened ({error})."
 
@@ -829,14 +860,14 @@ def end_closed_film(now=None):
 
 
 def follow_projector(on_switched_on=None, every=5, sleep=time.sleep, log=print, on_switched_off=None):
-    """Runs for good: the projector switched on, the wall opens on it; switched off, the wall closes. Only the
-    change acts, so a wall closed or opened by hand stays that way while the projector stays as it is."""
-    was = projector_on()
+    """Runs for good: the projector switched on, the wall opens on it; switched off or to standby, the wall closes.
+    Only the change acts, so a wall closed or opened by hand stays that way while the projector stays as it is."""
+    was = projector_lit()
     film_memory, holding = {}, False
     while True:
         sleep(every)
         try:
-            now = projector_on()
+            now = projector_lit()
             wanted = now and display_wanted(film_memory)
             if wanted != holding:
                 hold_display(wanted)

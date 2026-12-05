@@ -134,6 +134,7 @@ youtube-transcript-api==1.2.5
 ruff==0.17.3
 PyAudioWPatch==0.2.12.9
 yt-dlp==2026.10.26
+adb-shell==0.4.4
 winrt-runtime==4.2.1
 winrt-Windows.Foundation==4!10.0.28000.2957
 winrt-Windows.Foundation.Collections==4!10.0.28000.2957
