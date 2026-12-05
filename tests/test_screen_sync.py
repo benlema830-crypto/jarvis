@@ -109,5 +109,39 @@ class ScreenSyncTest(unittest.TestCase):
             sync.control("blink")
 
 
+class WhereTheStripsLook(unittest.TestCase):
+    """The two-monitor layout as HyperHDR held it: the OLED's strip over x 0 to 0.3846 and y 0 to 0.625, the ASUS's
+    over the rest."""
+    BASE = {0: [{"hmin": 0.3846, "hmax": 0.4338, "vmin": 0.9375, "vmax": 1.0, "group": 0},      # ASUS, bottom left
+                {"hmin": 0.9508, "hmax": 1.0, "vmin": 0.0, "vmax": 0.06, "group": 0}],           # ASUS, top right
+            1: [{"hmin": 0.0, "hmax": 0.0308, "vmin": 0.5859, "vmax": 0.625, "group": 0},        # OLED, bottom left
+                {"hmin": 0.3538, "hmax": 0.3846, "vmin": 0.0, "vmax": 0.04, "group": 0}]}        # OLED, top right
+
+    def test_without_the_projector_nothing_moves(self):
+        self.assertEqual(sync.layouts(self.BASE, False), self.BASE)
+
+    def test_with_the_projector_each_strip_stays_on_its_own_monitor(self):
+        made = sync.layouts(self.BASE, True)
+        oled, asus, projector = (sync._rects(True)[name] for name in ("oled", "asus", "projector"))
+        self.assertEqual([round(v, 4) for v in oled + asus[:1]], [0.0, 0.0, 0.2439, 0.625, 0.2439])
+        self.assertAlmostEqual(projector[0], 0.6341, places=4)
+        for led in made[0]:
+            self.assertTrue(asus[0] - 1e-4 <= led["hmin"] < led["hmax"] <= asus[2] + 1e-4, led)
+        for led in made[1]:
+            self.assertTrue(led["hmax"] <= oled[2] + 1e-4 and led["vmax"] <= 0.625 + 1e-4, led)
+        self.assertEqual(made[0][1]["group"], 0)
+
+    def test_for_a_film_the_left_monitor_takes_the_pictures_left_half(self):
+        made = sync.layouts(self.BASE, True, "picture")
+        left, top, right, bottom = sync._rects(True)["projector"]
+        middle = (left + right) / 2
+        for led in made[0] + made[1]:
+            self.assertTrue(left - 1e-4 <= led["hmin"] < led["hmax"] <= right + 1e-4 and top < led["vmin"] < led["vmax"] <= bottom + 1e-4, led)
+        self.assertLess(made[0][0]["hmax"], middle)        # the ASUS's left edge: the far left of the picture
+        self.assertGreater(made[1][1]["hmin"], middle)     # the OLED's right edge: the far right
+        with self.assertRaises(sync.SyncError):
+            sync.layouts(self.BASE, False, "picture")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -56,6 +56,28 @@ class AlarmTest(unittest.TestCase):
         self.assertEqual(a.poll(), 'up')
         self.assertIsNone(a.poll())                           # once
 
+    def test_with_the_projector_on_the_wake_up_plays_on_its_speakers_and_the_wall_shows_the_morning(self):
+        shown = []
+        a = mw.Alarm(self.queued.append, lambda e: self.states[e], lambda *x: None, lambda: '', lambda: self.idle,
+                     lambda: self.last_user, clock=lambda: self.now, speaker_ready=lambda: False,
+                     wake_output=lambda: 'Dangbei', on_wake=lambda: shown.append(1))
+        self.assertEqual(a.poll(), 'woke')
+        self.assertEqual(self.queued[0]['output'], 'Dangbei')
+        self.assertEqual(shown, [1])
+        run = a.saved['last_run']
+        self.assertEqual((run['voice'], run['wall']), ('Dangbei', 'morning screen'))
+        self.assertNotIn('phone_alert', run)        # the Bose being away doesn't matter: the alarm isn't on it
+        self.now += mw.FOLLOWUP_MINUTES * 60 + 1
+        self.assertEqual(a.poll(), 'nudged')
+        self.assertEqual(self.queued[1]['output'], 'Dangbei')
+
+    def test_with_the_projector_off_the_wake_up_is_on_the_speaker_as_before(self):
+        a = mw.Alarm(self.queued.append, lambda e: self.states[e], lambda *x: None, lambda: '', lambda: self.idle,
+                     lambda: self.last_user, clock=lambda: self.now, wake_output=lambda: '', on_wake=lambda: 1 / 0)
+        self.assertEqual(a.poll(), 'woke')            # a wall that fails doesn't stop the alarm
+        self.assertEqual(self.queued[0]['output'], pg.SPEAKER)
+        self.assertIn('failed', a.saved['last_run']['wall'])
+
     def test_wake_rings_on_the_speaker_turns_the_fan_off_and_briefs(self):
         a = self.alarm()
         self.assertEqual(a.poll(), 'woke')

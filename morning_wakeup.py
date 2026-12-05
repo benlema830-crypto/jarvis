@@ -15,6 +15,10 @@ The routine, in order (ROUTINE below is the summary Jarvis gives when asked):
      the minutes before the alarm so the speaker is already up when it rings (prepare). The alarm tone and the
      briefing play on it, with the speaker turned up to at least WAKE_VOLUME. If the Bose can't be reached
      they play on the PC's default output and the owner's iPhone gets an alert, so the alarm can't go unheard.
+     Since 2026-12-04, when the projector is on, the alarm tone, the briefing and the nudges play on the
+     projector's own speakers instead (the Bose "has been having a lot of trouble"), and the wall shows the
+     morning screen while Jarvis talks. The projector off or unplugged: the Bose, as before. The music after
+     the briefing still plays on the PC's default output.
   4. When the briefing ends, Spotify plays preferences "morning_music" (the "Jarvis Morning" playlist)
      on the default output, so on the Bose when it connected.
   5. Every 3 minutes (up to 5 times) a nudge, until they talk to Jarvis, touch the PC or leave the room. Each
@@ -289,8 +293,12 @@ def nudge_prompt(n, now, bed=None):
 
 class Alarm:
     def __init__(self, put, read_state, call_service, briefing, idle_seconds=None, last_user_turn=None,
-                 clock=time.time, speaker_ready=None, bed_state=None, after_ring=None, speaker_volume=None):
+                 clock=time.time, speaker_ready=None, bed_state=None, after_ring=None, speaker_volume=None,
+                 wake_output=None, on_wake=None):
         self.put, self.read_state, self.call_service = put, read_state, call_service
+        self.wake_output = wake_output   # () -> another speaker to wake them on (the projector's, when it is on), or ""
+        self.on_wake = on_wake           # called as the alarm rings: the wall shows the morning
+        self.output = presence_greeting.SPEAKER
         self.speaker_ready, self.bed_state, self.after_ring = speaker_ready, bed_state, after_ring
         self.speaker_volume = speaker_volume   # (at_least=) turns the speaker up and returns where it was; (level=) sets it
         self.volume_before, self.in_bed, self.prepared = None, False, None
@@ -379,8 +387,17 @@ class Alarm:
                 ready = bool(self.speaker_ready())
             except Exception:
                 ready = False
-        run['speaker'] = 'Bose' if ready else 'Bose NOT connected - played on the PC default output'
-        if not ready:
+        self.output = presence_greeting.SPEAKER
+        if self.wake_output:
+            try:
+                self.output = self.wake_output() or self.output
+            except Exception as e:
+                print(f"(Morning wake-up: the projector's speakers could not be checked: {e})", flush=True)
+        elsewhere = self.output != presence_greeting.SPEAKER
+        run['speaker'] = 'Bose' if ready else 'Bose NOT connected' + ('' if elsewhere else ' - played on the PC default output')
+        if elsewhere:
+            run['voice'] = self.output
+        if not ready and not elsewhere:
             run['phone_alert'] = self._phone(
                 "Jarvis's alarm is playing, but the Bose speaker isn't connected, so this is the backup.")
         else:
@@ -394,8 +411,15 @@ class Alarm:
         _save(self.saved)
         if self.after_ring:   # a one-day change for today is done with: the PC's wake-up goes back to the usual
             threading.Thread(target=self.after_ring, daemon=True, name='alarm-pc-wake').start()
+        if self.on_wake:
+            try:
+                self.on_wake()
+                run['wall'] = 'morning screen'
+            except Exception as e:
+                run['wall'] = f'failed: {e}'
+            _save(self.saved)
         self.put({'label': 'Morning wake-up', 'alarm': RING[0], 'alarm_peak': RING[1],
-                  'output': presence_greeting.SPEAKER, 'prompt': wake_prompt(now, briefing),
+                  'output': self.output, 'prompt': wake_prompt(now, briefing),
                   'after': lambda _: self.play_music()})
         return 'woke'
 
@@ -460,7 +484,7 @@ class Alarm:
         if bed == 'asleep':
             self._asleep(n)
         self.put({'label': 'Wake-up check', 'alarm': min(n + 2, RING[0]), 'alarm_peak': min(0.5 + 0.1 * n, 0.8),
-                  'output': presence_greeting.SPEAKER, 'prompt': nudge_prompt(n, now, bed)})
+                  'output': self.output, 'prompt': nudge_prompt(n, now, bed)})
         self.followups += 1
         return 'nudged'
 
@@ -548,7 +572,8 @@ def _save(state):
     temp.replace(PATH)
 
 
-def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None, speaker_volume=None):
+def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None, speaker_volume=None,
+          wake_output=None, on_wake=None):
     """Run the weekday alarm in the background. False when Home Assistant isn't configured.
     speaker_ready() says whether the Bose is connected (re-checking Bluetooth devices). bed_state() is the
     room camera's look at the bed before each nudge. speaker_volume(at_least=) turns the Bose up and returns
@@ -566,7 +591,7 @@ def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None, spe
     alarm = Alarm(put, lambda entity: home_assistant._api('GET', f'/api/states/{entity}'),
                   lambda domain, service, data: home_assistant._api('POST', f'/api/services/{domain}/{service}', data),
                   briefing, idle, last_user_turn, speaker_ready=speaker_ready, bed_state=bed_state,
-                  after_ring=_sync_quietly, speaker_volume=speaker_volume)
+                  after_ring=_sync_quietly, speaker_volume=speaker_volume, wake_output=wake_output, on_wake=on_wake)
 
     def loop():
         awake = False

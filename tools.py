@@ -154,40 +154,78 @@ def night_mode(action: str) -> str:
 
 
 @beta_tool(eager_input_streaming=True)
+def movie_night(action: str, play: str = "", lights: str = "sync", sound: str = "") -> str:
+    """Movie night on the bedroom projector: the room lights go off, both monitors go black, the strips behind the
+    monitors follow the bottom of the picture, and the film starts. Use it for "movie night", "let's watch a
+    film", "movie night, put on Interstellar on Netflix", "movie night off", "we're done watching". Off puts
+    everything back as it was. To pause, resume or stop the film alone, use the wall tool.
+
+    Args:
+        action: on, off or status.
+        play: For on, what to watch, if they said: the full path of a video file on this PC, a link, a service's
+            name ("netflix", "youtube", "hulu", "max", "prime", "disney", "plex"), or a title and a service
+            ("interstellar on netflix", which opens that service's search for it). Leave empty when they named
+            nothing: the room is still set up.
+        lights: What the strips behind the monitors do: sync (follow the picture, the default), dim (a low amber),
+            off, or leave.
+        sound: "projector" to play the PC's sound through the projector's own speakers. Leave empty to keep the
+            sound where it is; only use "projector" when they ask for it.
+
+    A service opens in a page of its own on the projector and may ask them to sign in the first time: say so when
+    the result does. Say only what the result reports; NOT CONFIRMED and NOT DONE must be passed on.
+    """
+    import cinema
+    return cinema.control(action, play, lights, sound)
+
+
+@beta_tool(eager_input_streaming=True)
 def wall(action: str, target: str = "", minutes: int = 0) -> str:
-    """The wall: the big full-screen display made for the bedroom projector (it runs on a monitor too). Left alone
-    it takes turns through its screens to suit the hour; this holds it on one, switches it off, or opens and
-    closes its window. Use it for "put the market on the wall", "show me Nvidia on the wall", "show the sky",
-    "wall off", "close the wall", "what's on the wall?".
+    """The wall: the big full-screen display on the bedroom projector. Left alone it takes turns through its
+    screens to suit the hour; this holds it on one, plays a video on it, turns a document's pages, moves one of
+    the PC's windows onto the projector, switches it off, or opens and closes its window. Use it for "put the
+    market on the wall", "show me Nvidia on the wall", "show the sky", "put on the fireplace", "play this video on
+    the projector", "pause", "next page", "put Fusion on the projector", "wall off", "what's on the wall?".
 
     Screens: market (the watchlists as a heat map), ticker (one stock, coin or index up close), brief (before the
     bell: futures, biggest moves, earnings), lab (the trading lab's scoreboard), jarvis (the agents at work), room
     (the bedroom, live), sky (stars, aircraft and the space station overhead now), launch (the next rocket launch),
-    sunrise (the wake-up light, which also comes on by itself before the alarm), art (slow drawings), answer (the
-    last thing put up with show_on_wall).
+    sunrise (the wake-up light, which also comes on by itself before the alarm), morning (the morning briefing to
+    look at: weather, the day, markets; it comes up by itself with the alarm), music (what Spotify is playing,
+    with the cover and a visualiser), fire (a fireplace), earth (the Earth live from the space station),
+    timelapse (the last timelapse of the room), art (slow drawings), film (what is playing), page (the document
+    last put up with show_on_wall), answer (the last cards or picture put up with show_on_wall).
 
     Args:
-        action: show (hold on a screen), rotate (back to taking turns), off (a black page), on, open (open its
-            window full screen), close, or status.
+        action: show (hold on a screen), rotate (back to taking turns), play (a video: see target), pause,
+            resume, restart or stop (the video), next, back, first, last or page (the document's pages), send
+            (move an open window of the PC onto the projector and fill it: Fusion, a game, a browser), return
+            (put those windows back), off (a black page), on, open (open its window full screen), close, or status.
         target: For show: a screen's name, or a ticker symbol or company or coin name ("NVDA", "bitcoin"), which
-            shows that one up close. For open: which display, "1", "2", "3" or "primary"; leave out for the
-            projector (the last display that is not the main one).
+            shows that one up close. For play: the full path of a video file, a link (YouTube plays inside the
+            wall), or a service's name with perhaps a title ("netflix", "interstellar on netflix"). For page: the
+            page number. For send: a few words from the window's title ("Fusion"). For open: which display, "1",
+            "2", "3" or "primary"; leave out for the projector.
         minutes: For show: how long to hold before going back to taking turns. 0 holds until told otherwise
             (a ticker holds 10 minutes).
 
-    Showing a screen opens the window if it is not open. Say only what the result reports; NOT CONFIRMED must be
-    passed on. Prices on it are public quotes, not the user's brokerage account.
+    Showing or playing something opens the window if it is not open. For a whole film with the room set up for
+    it, use movie_night instead. Say only what the result reports; NOT CONFIRMED must be passed on. Prices on it
+    are public quotes, not the user's brokerage account.
     """
     import wall as the_wall
     return the_wall.control(action, target, minutes)
 
 
 @beta_tool(eager_input_streaming=True)
-def show_on_wall(title: str = "", cards: list[dict] = [], picture: str = "", minutes: int = 10) -> str:  # noqa: B006 - never mutated
+def show_on_wall(title: str = "", cards: list[dict] = [], picture: str = "", minutes: int = 10, document: str = "") -> str:  # noqa: B006 - never mutated
     """Put an answer up on the wall (the projector's display) while you say it: a headline with a few short cards,
     a picture, or both. Use it when the user says "put that on the wall", "show me on the wall", "throw that up
     on the projector", or asks a question while the wall is what they are looking at and the answer is better
     seen: a comparison, steps, a timeline, a photo. Not for something on their monitor (that is explain_on_screen).
+
+    It also puts a whole document up to read, a page at a time ("put my interview prep on the wall", "put that
+    file on the projector"): give `document` and nothing else. The result gives you the document's words, so you
+    can talk about it or quiz them on it; the wall tool's next, back and page turn its pages.
 
     Args:
         title: The headline, a few words.
@@ -197,10 +235,16 @@ def show_on_wall(title: str = "", cards: list[dict] = [], picture: str = "", min
             of a simple top-to-bottom diagram. summary: one or two sentences.
         picture: Full path of a picture file on this PC to show beside the cards, or alone.
         minutes: How long it stays before the wall goes back to taking turns, 1 to 120.
+        document: Full path of a .docx, .txt or .md file to put up as pages. It stays until something else is shown.
 
     Speak the answer in the same turn, briefly, without reading the cards word for word.
     """
     import wall as the_wall
+    if document:
+        doc, words = the_wall.document(document, title)
+        return (f"\"{doc['title']}\" is on the wall: {len(doc['pages'])} page{'s' if len(doc['pages']) != 1 else ''}, "
+                f"showing the first. {the_wall.ensure_window()} Turn pages with the wall tool (next, back, page). "
+                f"Its words:\n{words[:9000]}")
     shown = the_wall.answer(title, cards, picture, minutes)["answer"]
     count = len(shown["cards"])
     return ("On the wall" + (f": \"{shown['title']}\"" if shown["title"] else "")
@@ -2279,7 +2323,7 @@ def response_style(settings: str = '{}') -> str:
     return json.dumps(response_settings.update(changes) if changes else response_settings.read())
 
 
-TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, wall, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
+TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, movie_night, wall, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
          look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder, set_alarm,

@@ -132,3 +132,5 @@ youtube-transcript-api==1.2.5
 
 # Lint check, run by scripts/verify_project.py (settings in ruff.toml)
 ruff==0.17.3
+PyAudioWPatch==0.2.12.9
+yt-dlp==2026.10.26

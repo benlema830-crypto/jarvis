@@ -58,6 +58,13 @@ button.primary{background:var(--accent);color:var(--accent-ink);border-color:var
 #room{display:flex;align-items:center;gap:10px;width:calc(100% - 32px);margin:12px 16px 0;padding:10px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);font-size:15px;text-align:left}
 #room .go{margin-left:auto;color:var(--muted);font-size:14px;white-space:nowrap}
 #roomPanel{margin:8px 16px 0;padding:12px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);display:flex;flex-direction:column;gap:10px;align-items:center}
+#wall{display:flex;align-items:center;gap:10px;width:calc(100% - 32px);margin:8px 16px 0;padding:10px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);font-size:15px;text-align:left}
+#wall .go{margin-left:auto;color:var(--muted);font-size:14px;white-space:nowrap}
+#wallPanel{margin:8px 16px 0;padding:12px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);display:flex;flex-direction:column;gap:10px}
+#wallPanel .pick span{display:block;text-align:center;min-height:42px;line-height:42px;border:1px solid var(--line-strong);border-radius:10px;font-size:15px}
+#wallLinkRow{display:flex;gap:8px}
+#wallLinkRow input{flex:1;min-width:0;min-height:42px;padding:0 10px;border-radius:10px;border:1px solid var(--line-strong);background:transparent;color:inherit;font-size:15px}
+#wallNote{margin:0;color:var(--muted);font-size:14px}
 #roomPic{display:block;max-width:100%;max-height:52vh;border-radius:10px;background:#000}
 #roomNote{margin:0;color:var(--muted);font-size:13px;text-align:center}
 #roomAims{display:flex;gap:8px;width:100%}
@@ -76,6 +83,12 @@ button.primary{background:var(--accent);color:var(--accent-ink);border-color:var
  <img id="roomPic" alt="The room, from the camera on the bookcase" hidden>
  <p id="roomNote" aria-live="polite">Looking…</p>
  <div id="roomAims"><button type="button" data-view="room" class="primary">Room</button><button type="button" data-view="bed">Bed</button><button type="button" data-view="closet">Closet</button><button type="button" data-view="desk">Desk</button></div>
+</section>
+<button id="wall" type="button" hidden aria-expanded="false"><span>Send to the wall</span><span class="go" id="wallGo">Open ›</span></button>
+<section id="wallPanel" hidden>
+ <label class="pick"><input id="wallPhoto" type="file" accept="image/*" hidden><span>Choose a photo</span></label>
+ <div id="wallLinkRow"><input id="wallLink" inputmode="url" autocomplete="off" placeholder="or paste a link (YouTube, a picture, a site)"><button type="button" class="primary" id="wallSend">Send</button></div>
+ <p id="wallNote" aria-live="polite">A photo or a link goes up on the projector.</p>
 </section>
 <section class="note" id="install" hidden><button type="button" id="installHide">Later</button>
  <b>Make Jarvis an app:</b> tap the Share button, then <b>Add to Home Screen</b>. Open him from the new icon, and he'll
@@ -111,7 +124,7 @@ let key = store.get('jarvis-key');
 $('speak').checked = store.get('jarvis-speak') === '1';
 $('speak').onchange = () => store.set('jarvis-speak', $('speak').checked ? '1' : '0');
 
-function show(){ $('setup').hidden = !!key; $('form').hidden = !key; $('log').hidden = !key; $('room').hidden = !key; }
+function show(){ $('setup').hidden = !!key; $('form').hidden = !key; $('log').hidden = !key; $('room').hidden = !key; $('wall').hidden = !key; }
 // The conversation stays on this phone (the last 60 messages), so the app opens where you left it.
 let history_ = []; try { history_ = JSON.parse(store.get('jarvis-chat') || '[]'); } catch {}
 function draw(cls, text){ const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; $('log').append(d); d.scrollIntoView({block:'end'}); }
@@ -201,6 +214,22 @@ async function agents(){
   } catch {}
 }
 setInterval(agents, 10000); document.addEventListener('visibilitychange', agents);
+
+// Send to the wall: a photo from the phone, or a link, goes up on the projector.
+$('wall').onclick = () => {
+  const open = $('wallPanel').hidden; $('wallPanel').hidden = !open; $('wallGo').textContent = open ? 'Close' : 'Open ›';
+  $('wall').setAttribute('aria-expanded', open);
+};
+async function toWall(body, headers){
+  $('wallNote').textContent = 'Sending…';
+  try {
+    const r = await fetch('/wall', {method:'POST', body, headers:{'Authorization':'Bearer ' + key, ...headers}});
+    const said = await r.json().catch(() => ({}));
+    $('wallNote').textContent = r.status === 404 ? 'Restart Jarvis on the PC to get this here.' : said.reply || said.error || 'The wall gave no answer.';
+  } catch { $('wallNote').textContent = "Can't reach Jarvis right now."; }
+}
+$('wallPhoto').onchange = () => { const file = $('wallPhoto').files[0]; if (file) toWall(file, {'Content-Type': file.type || 'image/jpeg'}); $('wallPhoto').value = ''; };
+$('wallSend').onclick = () => { const link = $('wallLink').value.trim(); if (link) { toWall('', {'X-Jarvis-Link': encodeURIComponent(link)}); $('wallLink').value = ''; } };
 
 // The room camera: a tap opens the picture, and it is taken again every few seconds while the panel is open.
 // Another aim turns the camera; it turns back to the room by itself a minute after the panel is closed.

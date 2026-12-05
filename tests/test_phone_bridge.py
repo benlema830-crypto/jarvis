@@ -65,6 +65,21 @@ class PhoneBridgeTest(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertIn("slash ask", json.loads(body)["reply"])  # a Shortcut speaks the fix
 
+    def test_sending_to_the_wall_needs_the_key_and_takes_a_photo_or_a_link(self):
+        import wall
+        auth = {"Authorization": "Bearer secret-token"}
+        with mock.patch.object(wall, "from_phone", side_effect=lambda picture, link: f"{len(picture)} bytes, link {link!r}") as sent:
+            self.assertEqual(self.request("POST", "/wall", b"photo")[0], 401)
+            sent.assert_not_called()
+            status, body = self.request("POST", "/wall", b"photo", auth)
+            self.assertEqual((status, json.loads(body)["reply"]), (200, "5 bytes, link ''"))
+            status, body = self.request("POST", "/wall", b"", {**auth, "X-Jarvis-Link": "youtu.be%2FdQw4w9WgXcQ"})
+            self.assertEqual(json.loads(body)["reply"], "0 bytes, link 'youtu.be/dQw4w9WgXcQ'")
+            self.assertEqual(self.request("POST", "/wall", b"", auth)[0], 400)             # nothing sent
+        with mock.patch.object(wall, "from_phone", side_effect=ValueError("That isn't a picture.")):
+            status, body = self.request("POST", "/wall", b"words", auth)
+            self.assertEqual((status, json.loads(body)["reply"]), (400, "That isn't a picture."))
+
     def test_page_and_health_need_no_token(self):
         status, body = self.request("GET", "/")
         self.assertEqual(status, 200)

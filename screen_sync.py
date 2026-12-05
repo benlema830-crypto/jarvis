@@ -169,3 +169,113 @@ def control(action):
         parts.append(f"NOT CONFIRMED after {CONFIRM_SECONDS} seconds: {', '.join(wrong)} "
                      f"{'did not start' if on else 'did not stop'} following the screen. Do not say it worked.")
     return " ".join(parts)
+
+
+# ---------- where the strips look ----------
+#
+# HyperHDR captures every screen into one picture, side by side from the left, each shrunk by its own whole number
+# and top-aligned (measured 2026-11-12 and again 2026-12-04 by flooding each screen with a colour and reading the
+# strips back). With the two monitors that picture is the OLED (320 x 180) then the ASUS (512 x 288). With the
+# projector on, it joins at the right (480 x 270), so every strip's patch of the picture moves: left as it was, the
+# OLED's strip followed part of the ASUS and the ASUS's strip followed the projector. fit() rewrites the patches
+# to suit whichever screens are there, and for a film ("picture") points both strips at the projector instead.
+
+PARTS = {"oled": (320, 180), "asus": (512, 288), "projector": (480, 270)}     # each screen's size in that picture
+STRIPS = {0: "asus", 1: "oled"}      # HyperHDR instance -> the monitor its strip is behind
+SIDE = {"asus": 0, "oled": 1}        # the ASUS is the left monitor on the desk, the OLED the right one
+BASE = Path(__file__).resolve().parent / "data" / "screen-sync-leds.json"   # the patches over the two monitors alone
+BAND = (0.7, 1.0)                    # a film lights the strips from this much of the picture: its bottom edge
+REACH = 0.07                         # how far to each side of its own spot a light looks, as a share of the picture
+
+
+def _rects(projector):
+    """{screen: (left, top, right, bottom)} as shares of the captured picture."""
+    order = ["oled", "asus"] + (["projector"] if projector else [])
+    wide, tall, out, x = sum(PARTS[n][0] for n in order), max(PARTS[n][1] for n in order), {}, 0
+    for name in order:
+        w, h = PARTS[name]
+        out[name] = (x / wide, 0.0, (x + w) / wide, h / tall)
+        x += w
+    return out
+
+
+def layouts(base, projector, aim="monitors"):
+    """Each strip's patches, {instance: [led, ...]}, from the two-monitor ones in `base`. aim "monitors": every
+    light follows its own monitor's edge. aim "picture": the two monitors sit under the projector's picture, so
+    together they carry on its bottom edge, the left monitor the left half and the right monitor the right."""
+    if aim == "picture" and not projector:
+        raise SyncError("The strips can only follow the projector's picture while the projector is on.")
+    was, now, out = _rects(False), _rects(projector), {}
+    for instance, leds in base.items():
+        name = STRIPS[int(instance)]
+        a, b = was[name], now[name]
+        made = []
+        for led in leds:
+            u0, u1 = ((led[k] - a[0]) / (a[2] - a[0]) for k in ("hmin", "hmax"))     # within its own monitor, 0 to 1
+            v0, v1 = ((led[k] - a[1]) / (a[3] - a[1]) for k in ("vmin", "vmax"))
+            if aim == "picture":
+                p, mid = now["projector"], (SIDE[name] + (u0 + u1) / 2) / 2
+                u0, u1, v0, v1, b = max(0.0, mid - REACH), min(1.0, mid + REACH), BAND[0], BAND[1], p
+            made.append({**led, "hmin": round(b[0] + u0 * (b[2] - b[0]), 4), "hmax": round(b[0] + u1 * (b[2] - b[0]), 4),
+                         "vmin": round(b[1] + v0 * (b[3] - b[1]), 4), "vmax": round(b[1] + v1 * (b[3] - b[1]), 4)})
+        out[int(instance)] = made
+    return out
+
+
+def _saved():
+    import json
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    try:
+        return {inst: json.loads(config) for inst, config in
+                db.execute("select hyperhdr_instance, config from settings where type='leds'") if inst in STRIPS}
+    finally:
+        db.close()
+
+
+def _base():
+    """The two-monitor patches. Kept the first time from HyperHDR's own settings, which held exactly that."""
+    import json
+    if BASE.is_file():
+        return {int(k): v for k, v in json.loads(BASE.read_text(encoding="utf-8")).items()}
+    base = _saved()
+    if set(base) != set(STRIPS):
+        raise SyncError("HyperHDR doesn't have both monitor strips set up, so their layout can't be changed.")
+    BASE.parent.mkdir(parents=True, exist_ok=True)
+    BASE.write_text(json.dumps(base), encoding="utf-8")
+    return base
+
+
+def _stop():
+    subprocess.run(["taskkill", "/IM", EXE.name, "/F"], capture_output=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and _rpc({"command": "serverinfo"}) is not None:
+        time.sleep(POLL)
+    time.sleep(1)      # its settings file is let go a moment after it stops answering
+
+
+def fit(aim="monitors", projector=None):
+    """Point the strips where they should look now. Changing it means HyperHDR is stopped, its settings rewritten
+    and, if it was running, started again (about ten seconds, the strips pause). Words for what happened."""
+    import json
+    if projector is None:
+        import wall
+        projector = wall.projector_on()
+    wanted = layouts(_base(), projector, aim)
+    words = "the projector's picture" if aim == "picture" else "the monitors" + (" (projector on)" if projector else "")
+    if _saved() == wanted:
+        return f"The strips already follow {words}."
+    running = _rpc({"command": "serverinfo"}) is not None
+    if running:
+        _stop()
+    db = sqlite3.connect(str(DB), timeout=10)
+    try:
+        with db:
+            for instance, leds in wanted.items():
+                db.execute("update settings set config=? where type='leds' and hyperhdr_instance=?", (json.dumps(leds), instance))
+    finally:
+        db.close()
+    if running:
+        _start()
+        _wake_outputs()
+    return f"The strips now follow {words}."

@@ -625,12 +625,28 @@ def make_handler(bridge: Bridge):
             route = self.path.split("?")[0]
             self._body_read = False
             if route not in ("/ask", "/voice", "/car", "/answer", "/listen", "/push/subscribe", "/push/unsubscribe",
-                             "/glasses", "/glasses/photo"):
+                             "/glasses", "/glasses/photo", "/wall"):
                 return self.refuse(404, "Wrong address. It should end in slash ask, or slash voice.")
             worn = route.startswith("/glasses")
             if not bridge.allowed(self.headers, glasses=worn):
                 return self.refuse(401, "Jarvis refused the glasses key. Run setup_glasses and build the app again."
                                    if worn else "Jarvis refused the phone key. Check the Authorization header.")
+            if route == "/wall":      # the app's "Send to the wall": a photo, or a link in X-Jarvis-Link
+                import wall
+                link = " ".join(unquote(self.headers.get("X-Jarvis-Link", "")).split())[:1000]
+                try:
+                    picture = b""
+                    if not link:
+                        size = int(self.headers.get("Content-Length", 0))
+                        if not 0 < size <= wall.MAX_PICTURE:
+                            raise ValueError("That picture is empty or over 12 MB.")
+                        picture = self.rfile.read(size)
+                        self._body_read = True
+                    said = wall.from_phone(picture, link)
+                except Exception as error:
+                    return self.refuse(400, str(error) if isinstance(error, ValueError) else "The wall couldn't take that.")
+                print("(Phone sent something to the wall)", flush=True)
+                return self.reply(200, {"reply": said})
             if route == "/glasses/photo":
                 import glasses
                 try:

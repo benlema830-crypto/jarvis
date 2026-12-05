@@ -311,5 +311,168 @@ class OtherFeeds(unittest.TestCase):
         self.assertEqual(mr1["conditions"], [{"label": "beats its baseline", "ok": False}, {"label": "positive", "ok": True}])
 
 
+class Films(Kept):
+    def setUp(self):
+        super().setUp()
+        self.video = self.folder / "Heat (1995).mp4"
+        self.video.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    def test_what_to_play_from_the_words(self):
+        self.assertEqual(wall.film_for(str(self.video)), {"kind": "file", "path": str(self.video.resolve()), "title": "Heat (1995)"})
+        for link in ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ?t=4", "youtube.com/live/dQw4w9WgXcQ"):
+            self.assertEqual(wall.film_for(link)["id"], "dQw4w9WgXcQ")
+        self.assertEqual(wall.film_for("netflix")["url"], "https://www.netflix.com/")
+        self.assertEqual(wall.film_for("Interstellar on Netflix")["url"], "https://www.netflix.com/search?q=interstellar")
+        self.assertEqual(wall.film_for("disney plus")["url"], "https://www.disneyplus.com/")
+        self.assertEqual(wall.film_for("https://app.plex.tv/desktop")["kind"], "web")
+        self.assertEqual(wall.film_for("the falcon heavy launch")["url"], "https://www.youtube.com/results?search_query=the+falcon+heavy+launch")
+        for nothing in ("", "   ", str(self.folder / "missing.mkv")):
+            with self.assertRaises(ValueError):
+                wall.film_for(nothing)
+
+    def test_a_film_holds_the_wall_until_it_is_stopped(self):
+        wall.play(str(self.video), now=100)
+        self.assertEqual((wall.state(10_000)["screen"], wall.state(10_000)["hold"]), ("film", True))
+        self.assertEqual(wall.film_file(), self.video.resolve())
+        self.assertTrue(wall.film("pause")["paused"])
+        self.assertFalse(wall.film("resume")["paused"])
+        self.assertEqual(wall.film("restart")["again"], 1)
+        self.assertIsNone(wall.film("stop"))
+        self.assertFalse(wall.state()["hold"])
+        self.assertIsNone(wall.film_file())
+        with self.assertRaises(ValueError):
+            wall.film("pause")
+
+    def test_only_the_film_that_is_playing_is_served(self):
+        wall.play("https://youtu.be/dQw4w9WgXcQ")
+        self.assertIsNone(wall.film_file())
+
+    def test_asking_for_another_screen_ends_the_film(self):
+        with mock.patch.object(wall, "ensure_window", lambda: "Its window is open."), mock.patch.object(wall, "close_page", lambda: False):
+            wall.control("play", str(self.video))
+            self.assertIn("playing Heat", wall.control("show", "film"))
+            wall.control("show", "sky")
+        self.assertIsNone(wall.state()["film"])
+        self.assertEqual(wall.state()["screen"], "sky")
+
+
+class Documents(Kept):
+    def test_a_text_file_becomes_pages_by_its_headings(self):
+        notes = self.folder / "prep_notes.md"
+        notes.write_text("# Why this job\nBecause.\n- one\n* two\n\n## Stories\n" + "\n".join(f"Story line {n} " + "x" * 300 for n in range(12)), encoding="utf-8")
+        doc, words = wall.document(str(notes))
+        self.assertEqual(doc["title"], "prep notes")
+        self.assertEqual(doc["pages"][0], {"head": "Why this job", "lines": ["Because.", "- one", "- two"]})
+        self.assertGreater(len(doc["pages"]), 2)
+        self.assertTrue(all(page["head"] == "Stories" for page in doc["pages"][1:]))
+        self.assertTrue(all(sum(len(line) + 60 for line in page["lines"]) <= wall.PAGE_CHARS for page in doc["pages"]))
+        self.assertIn("Story line 11", words)
+        self.assertEqual(wall.state()["screen"], "page")
+
+    def test_a_short_line_that_heads_what_follows_goes_over_the_page_with_it(self):
+        pages = wall.pages_of(["x" * 1900, "When can you start", "y" * 400])
+        self.assertEqual([page["lines"][0][:4] for page in pages], ["xxxx", "When"])
+
+    def test_a_word_document_is_read(self):
+        import zipfile
+        w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        body = (f'<w:document {w}><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Day of the call</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>Cryostat</w:t><w:br/><w:t>Your closest match</w:t></w:r></w:p>'
+                '<w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>Charge the phone</w:t></w:r></w:p></w:body></w:document>')
+        path = self.folder / "Prep.docx"
+        with zipfile.ZipFile(path, "w") as book:
+            book.writestr("word/document.xml", body)
+        self.assertEqual(wall.read_document(path), ("Prep", ["# Day of the call", "Cryostat: Your closest match", "- Charge the phone"]))
+
+    def test_pages_turn_and_stop_at_the_ends(self):
+        wall.document(text="\n".join(["# One", "a", "# Two", "b", "# Three", "c"]), title="T")
+        self.assertEqual(wall.turn_page("next")["page"], 1)
+        self.assertEqual(wall.turn_page("3")["page"], 2)
+        self.assertEqual(wall.turn_page("next")["page"], 2)
+        self.assertEqual(wall.turn_page("first")["page"], 0)
+        self.assertEqual(wall.turn_page("back")["page"], 0)
+        self.assertEqual(wall.control("last"), "Page 3 of 3: Three.")
+
+    def test_what_is_not_a_document_is_refused(self):
+        for bad in (self.folder / "missing.docx", __file__):
+            with self.assertRaises(ValueError):
+                wall.document(str(bad))
+        with self.assertRaises(ValueError):
+            wall.turn_page("next")
+
+
+class MorningAndSleep(Kept):
+    def test_the_morning_holds_the_wall_with_the_day_and_lets_go(self):
+        wall.morning(["  - Today 3:30 PM: SpaceX phone interview", "Nothing scheduled."], ["None."], now=1000)
+        held = wall.state(1000 + 60)
+        self.assertEqual((held["screen"], held["hold"]), ("morning", True))
+        self.assertEqual(held["morning"]["calendar"], ["Today 3:30 PM: SpaceX phone interview"])
+        self.assertEqual(held["morning"]["reminders"], [])
+        self.assertFalse(wall.state(1000 + wall.MORNING_MINUTES * 60 + 1)["hold"])
+
+    def test_asleep_is_night_lights_off_and_nothing_touched(self):
+        import datetime
+        night, day = datetime.datetime(2026, 12, 5, 23, 30), datetime.datetime(2026, 12, 5, 15, 0)
+        self.assertTrue(wall.looks_asleep(night, False, wall.ASLEEP_IDLE))
+        self.assertTrue(wall.looks_asleep(datetime.datetime(2026, 12, 5, 3, 0), False, 5000))
+        self.assertFalse(wall.looks_asleep(night, False, 60))                 # just asked for something
+        self.assertFalse(wall.looks_asleep(night, True, 5000))                # the lights are on
+        self.assertFalse(wall.looks_asleep(night, None, 5000))                # Home Assistant can't say
+        self.assertFalse(wall.looks_asleep(day, False, 5000))                 # an afternoon with the lights off
+        self.assertFalse(wall.looks_asleep(night, False, 5000, playing=True))  # a film is on
+
+    def test_the_new_screens_have_names_people_use(self):
+        for said, screen in (("the fireplace", "fire"), ("good morning", "morning"), ("morning briefing", "morning"),
+                             ("now playing", "music"), ("the space station", "earth"), ("room timelapse", "timelapse"),
+                             ("the briefing", "brief"), ("my prep sheet", "page")):
+            self.assertEqual(wall.screen_named(said), screen, said)
+
+
+class FromThePhone(Kept):
+    PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+
+    def test_a_photo_goes_up_as_a_picture(self):
+        with mock.patch.object(wall, "ensure_window", lambda: "Its window is open."):
+            said = wall.from_phone(self.PNG)
+        self.assertIn("On the wall", said)
+        shown = wall.state()
+        self.assertEqual(shown["screen"], "answer")
+        self.assertEqual(wall.picture_file(shown["answer"]["picture"])[0], self.PNG)
+        self.assertEqual(list(wall.FILES.glob("phone-*")), [])
+
+    def test_a_link_is_played_and_what_is_no_picture_is_refused(self):
+        with mock.patch.object(wall, "control", lambda action, target: f"{action} {target}") as _:
+            self.assertEqual(wall.from_phone(link="youtu.be/dQw4w9WgXcQ"), "play https://youtu.be/dQw4w9WgXcQ")
+        with self.assertRaises(ValueError):
+            wall.from_phone(b"<html>not a picture</html>")
+
+
+class MusicAndWindows(unittest.TestCase):
+    def test_spotify_answer_cut_down(self):
+        answer = {"is_playing": True, "progress_ms": 23169, "item": {"id": "72Po", "name": "Nothing From Nothing", "duration_ms": 156200,
+                  "artists": [{"name": "Billy Preston"}], "album": {"name": "The Kids & Me", "images": [{"url": "big"}, {"url": "small"}]}}}
+        self.assertEqual(wall_dash.shape_music(answer, 5.0), {
+            "at": 5.0, "playing": True, "id": "72Po", "title": "Nothing From Nothing", "album": "The Kids & Me",
+            "artist": "Billy Preston", "art": "big", "thumb": "small", "ms": 23169, "length": 156200})
+        self.assertEqual(wall_dash.shape_music({}, 5.0), {"at": 5.0, "playing": False})
+
+    def test_a_covers_colours(self):
+        import io
+        from PIL import Image
+        cover = Image.new("RGB", (64, 64), (20, 20, 24))
+        cover.paste((230, 40, 30), (0, 0, 40, 64))
+        held = io.BytesIO()
+        cover.save(held, "PNG")
+        first = wall_dash.palette(held.getvalue())[0]
+        self.assertGreater(first[0], first[1] + 60)       # the red, not the near-black
+
+    def test_the_stream_that_shows_the_earth(self):
+        streams = [{"id": "a", "live_status": "was_live", "title": "Earth views"},
+                   {"id": "b", "live_status": "is_live", "title": "NASA+ programming"},
+                   {"id": "c", "live_status": "is_live", "title": "Live 4K video of Earth and space"}]
+        self.assertEqual(wall_dash.pick_earth(streams)["id"], "c")
+        self.assertIsNone(wall_dash.pick_earth(streams[:2]))
+
+
 if __name__ == "__main__":
     unittest.main()

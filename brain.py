@@ -113,7 +113,7 @@ ASSETS = {"/brain.css": ("brain.css", "text/css"), "/brain.js": ("brain.js", "te
           "/wall": ("wall.html", "text/html"), "/wall.css": ("wall.css", "text/css"),
           "/wall.js": ("wall.js", "text/javascript"), "/wall-market.js": ("wall-market.js", "text/javascript"),
           "/wall-jarvis.js": ("wall-jarvis.js", "text/javascript"), "/wall-sky.js": ("wall-sky.js", "text/javascript"),
-          "/wall-stars.js": ("wall-stars.js", "text/javascript"),
+          "/wall-stars.js": ("wall-stars.js", "text/javascript"), "/wall-more.js": ("wall-more.js", "text/javascript"),
           "/": ("brain.html", "text/html")}
 # The workshop's 3D stage is a sandboxed frame, so its request for three.js arrives with no origin ("null").
 # That one file is a public library with nothing of the owner's in it, so any page may read it.
@@ -193,6 +193,45 @@ def serve():
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+
+        def video(self, path):
+            """A video file for the wall's player, a piece at a time: a player asks for the part it is at."""
+            kinds = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/mp4", ".webm": "video/webm",
+                     ".mkv": "video/x-matroska"}
+            import re
+            total = path.stat().st_size
+            asked = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+            start, end = 0, total - 1
+            if asked and (asked[1] or asked[2]):
+                if asked[1]:
+                    start, end = int(asked[1]), min(int(asked[2]), total - 1) if asked[2] else total - 1
+                else:
+                    start = max(0, total - int(asked[2]))
+                if start > end or start >= total:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    return self.end_headers()
+            end = min(end, start + 8_000_000 - 1) if asked else end
+            self.send_response(206 if asked else 200)
+            self.send_header("Content-Type", kinds.get(path.suffix.lower(), "application/octet-stream"))
+            self.send_header("Accept-Ranges", "bytes")
+            if asked:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                with path.open("rb") as file:
+                    file.seek(start)
+                    left = end - start + 1
+                    while left > 0:
+                        piece = file.read(min(262144, left))
+                        if not piece:
+                            break
+                        self.wfile.write(piece)
+                        left -= len(piece)
+            except OSError:      # the player moved on and closed the connection
+                pass
 
         def payload(self, limit):
             size = int(self.headers.get("Content-Length", 0))
@@ -345,6 +384,14 @@ def serve():
                 except ValueError:
                     return self.send_error(404)
                 return self.reply(body, content_type=kind)
+            if self.command == "GET" and route in ("/wall-film", "/wall-clip"):   # the film that is playing; the room's last timelapse
+                import wall
+                import wall_dash
+                path = wall.film_file() if route == "/wall-film" else wall_dash.timelapse_file()
+                return self.video(path) if path else self.send_error(404)
+            if self.command == "GET" and route == "/wall-levels":   # the sound playing now, for the music screen
+                import wall_dash
+                return self.reply(wall_dash.LEVELS.get())
             if self.command == "GET" and route == "/workshop/file":
                 try:
                     body, kind = workshop_file(self.path.partition("?")[2])

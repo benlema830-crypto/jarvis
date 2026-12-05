@@ -131,7 +131,7 @@ const Wall = (() => {
 
   /* ---------- What Jarvis knows ---------- */
   const held = { id: null, since: 0, dur: 0, at: 0 };          // the screen that has the wall
-  const NEEDS = { ticker: 'ticker', room: 'home', sky: 'planes' };   // what a screen shows that is only fetched while it is up
+  const NEEDS = { ticker: 'ticker', room: 'home', sky: 'planes', earth: 'earth' };   // what a screen shows that is only fetched while it is up
   let polling = false, pollAgain = false, pollTimer = 0;
   function refreshSoon() {      // a new screen has the wall: ask now for what it shows, not at the next five-second turn
     if (polling) { pollAgain = true; return; }
@@ -182,8 +182,17 @@ const Wall = (() => {
     else if (phase === 'post') list = [['market', 90], ['brief', 40], ['sky', 60]];
     else list = evening ? [['sky', 150], ['art', 120], ['market', 45], ['lab', 35]] : [['market', 60], ['sky', 90], ['lab', 40], ['art', 90]];
     if (working) list.splice(1, 0, ['jarvis', 40]);
+    if (data.music && data.music.playing) list.splice(1, 0, ['music', 60]);
     if (launchSoon) list.push(['launch', 30]);
     return list.filter(([id]) => screens[id] && screens[id].ready(data));
+  }
+  // An agent that has just finished gets the wall for a while, so its report is seen as it lands.
+  let finished = null, landed = false;
+  function reports() {
+    const all = data.agents && data.agents.agents; if (!all) return;
+    const done = new Set(all.filter(a => !a.live && (a.status === 'completed' || a.status === 'failed')).map(a => `${a.name}:${a.updated_at}`));
+    if (finished) for (const key of done) if (!finished.has(key)) landed = true;
+    finished = done;
   }
   let turnAt = 0;
   function wanted(ms) {
@@ -197,11 +206,14 @@ const Wall = (() => {
   function direct() {
     if (!data) return;
     const ms = nowMs(), t = performance.now() / 1000, fixed = wanted(ms);
+    reports();
+    if (landed && fixed) landed = false;      // the wall is held on something: the report waits on the Jarvis screen
     if (fixed) {
       const again = fixed.id === held.id && (fixed.id !== 'answer' || (data.want.answer || {}).at === held.at);
       if (!again) take(fixed.id, fixed.dur, t);
       return;
     }
+    if (landed) { landed = false; if (screens.jarvis && screens.jarvis.ready(data)) return take('jarvis', 50, t); }
     if (held.id && screens[held.id] && t - held.since < held.dur && held.dur !== Infinity) return;
     if (stale) return location.reload();
     const list = turns(); if (!list.length) return take('wait', 5, t);
@@ -287,7 +299,10 @@ const Wall = (() => {
   /* ---------- An empty room: nothing to light it for ---------- */
   function away() {
     const reachable = heardAt && performance.now() - heardAt < 120000;
-    const empty = reachable && data && data.room && data.room.occupied === false && !params.has('stay') && !params.get('screen') && held.id !== 'sunrise';
+    // Nobody in the room, or whoever is in it is asleep (wall.looks_asleep: never while a film or a held screen is up).
+    // A film plays on to an empty room too, and the morning is for waking.
+    const nobody = data && data.room && (data.room.occupied === false || data.room.asleep === true);
+    const empty = reachable && nobody && !params.has('stay') && !params.get('screen') && !['sunrise', 'morning', 'film'].includes(held.id);
     document.body.classList.toggle('away', !!empty);
   }
 

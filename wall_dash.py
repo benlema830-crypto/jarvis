@@ -426,6 +426,187 @@ def _home():
     return out
 
 
+# ---------- what Spotify is playing ----------
+
+_palettes = {}
+
+
+def palette(picture, most=3):
+    """The few colours a cover is made of, strongest first, as [r, g, b]: what the music screen paints with and
+    what the desk lights are set to. `picture` is the image's bytes."""
+    import io
+    from PIL import Image
+    small = Image.open(io.BytesIO(picture)).convert("RGB").resize((48, 48))
+    counted = small.quantize(8, method=Image.Quantize.MEDIANCUT)
+    swatch = counted.getpalette()[:24]
+    scored = []
+    for count, index in counted.getcolors():
+        r, g, b = swatch[index * 3:index * 3 + 3]
+        high, low = max(r, g, b), min(r, g, b)
+        vivid = (high - low) / high if high else 0
+        scored.append((count ** .5 * (.05 + vivid * vivid) * (.3 + high / 255), (r, g, b)))
+
+    def rich(colour):      # a cover's colours are greyer in a small copy than they look: give them back some strength
+        import colorsys
+        h, l, sat = colorsys.rgb_to_hls(*(v / 255 for v in colour))
+        return [round(v * 255) for v in colorsys.hls_to_rgb(h, min(.62, max(.34, l)), min(1.0, sat * 1.5 + .12))]
+    return [rich(colour) for _, colour in sorted(scored, reverse=True)[:most]]
+
+
+def shape_music(data, now):
+    """Spotify's player answer cut down to what the music screen shows. Nothing playing: {"playing": False}."""
+    item = data.get("item") or {}
+    if not item.get("name"):
+        return {"at": now, "playing": False}
+    album = item.get("album") or item.get("show") or {}
+    images = album.get("images") or item.get("images") or []
+    return {"at": now, "playing": bool(data.get("is_playing")), "id": str(item.get("id") or item["name"]),
+            "title": str(item["name"])[:120], "album": str(album.get("name") or "")[:120],
+            "artist": ", ".join(str(a.get("name") or "") for a in item.get("artists") or [])[:120] or str(album.get("publisher") or "")[:120],
+            "art": str(images[0].get("url") or "") if images else "",
+            "thumb": str(images[-1].get("url") or "") if images else "",
+            "ms": int(data.get("progress_ms") or 0), "length": int(item.get("duration_ms") or 0)}
+
+
+def _music():
+    import spotify_mcp
+    found = shape_music(spotify_mcp.api("GET", "/me/player", params={"additional_types": "episode"}), time.time())
+    thumb = found.pop("thumb", "")
+    if thumb.startswith("https://") and ".scdn.co/" in thumb:
+        if thumb not in _palettes:
+            try:
+                picture = requests.get(thumb, timeout=10)
+                picture.raise_for_status()
+                _palettes.clear()
+                _palettes[thumb] = palette(picture.content)
+            except Exception:
+                pass
+        found["colours"] = _palettes.get(thumb) or []
+    return found
+
+
+_matched = {"id": None}
+
+
+def match_lights(music):
+    """While the wall is held on the music screen, the strips behind the monitors take the cover's main colour,
+    once a song. Screen sync, when it is on, keeps the strips for itself: this changes nothing then."""
+    if not music or not music.get("playing") or not music.get("colours") or _matched["id"] == music["id"]:
+        return
+    _matched["id"] = music["id"]
+    colour = max(music["colours"], key=lambda c: max(c) - min(c))
+
+    def run():
+        try:
+            night_dash._home_state("light.desk_lights")      # also loads Home Assistant's address for this process
+            import home_assistant
+            home_assistant._api("POST", "/api/services/light/turn_on",
+                                {"entity_id": "light.desk_lights", "rgb_color": colour, "transition": 2})
+        except Exception:
+            pass
+    threading.Thread(target=run, daemon=True, name="wall-lights").start()
+
+
+class Levels:
+    """The sound this PC is playing right now, as bars for the music screen's visualiser. It listens to the
+    default output (whatever plays on it, from any app) only while the page keeps asking, and stops by itself."""
+    BARS, IDLE = 40, 8
+
+    def __init__(self):
+        self.bars, self.at, self.asked, self.thread, self.lock = [0.0] * self.BARS, 0.0, 0.0, None, threading.Lock()
+
+    def get(self):
+        with self.lock:
+            self.asked = time.time()
+            if not (self.thread and self.thread.is_alive()):
+                self.thread = threading.Thread(target=self._listen, daemon=True, name="wall-levels")
+                self.thread.start()
+            live = time.time() - self.at < 1
+            return {"bars": [round(v, 3) for v in self.bars] if live else [], "live": live}
+
+    def _listen(self):
+        try:
+            import numpy as np
+            import pyaudiowpatch as audio
+            host = audio.PyAudio()
+        except Exception:
+            return
+        stream = None
+        try:
+            device = host.get_default_wasapi_loopback()
+            rate, channels, size = int(device["defaultSampleRate"]), int(device["maxInputChannels"]), 2048
+            stream = host.open(format=audio.paFloat32, channels=channels, rate=rate, input=True,
+                               input_device_index=device["index"], frames_per_buffer=size)
+            window = np.hanning(size)
+            edges = np.geomspace(40, 14000, self.BARS + 1) * size / rate
+            peak = 1e-4
+            while time.time() - self.asked < self.IDLE:
+                block = np.frombuffer(stream.read(size, exception_on_overflow=False), dtype=np.float32)
+                mono = block.reshape(-1, channels).mean(axis=1)
+                found = np.abs(np.fft.rfft(mono * window))
+                bars = [float(found[int(a):max(int(a) + 1, int(b))].mean()) * (1 + i / 8) for i, (a, b) in enumerate(zip(edges, edges[1:]))]
+                peak = max(peak * .995, max(bars), 1e-4)     # the loudest lately is full height, so a quiet song still moves
+                self.bars, self.at = [min(1.0, (v / peak) ** .6) for v in bars], time.time()
+        except Exception:
+            pass
+        finally:
+            try:
+                if stream:
+                    stream.close()
+                host.terminate()
+            except Exception:
+                pass
+
+
+LEVELS = Levels()
+
+
+# ---------- windows onto somewhere else ----------
+
+EARTH_FROM = ("https://www.youtube.com/@Sen/streams", "https://www.youtube.com/@NASA/streams")   # NASA's own goes to a "signal lost" card for minutes every orbit
+
+
+def pick_earth(entries):
+    """The live stream to show for 'the Earth from the space station', from a channel's list of streams."""
+    live = [e for e in entries or [] if e.get("live_status") == "is_live" and e.get("id")]
+    for words in ("high-definition views", "earth", "space station"):
+        for entry in live:
+            if words in str(entry.get("title") or "").lower():
+                return {"id": entry["id"], "title": str(entry["title"])[:120]}
+    return None
+
+
+def _earth():
+    import yt_dlp
+    for url in EARTH_FROM:
+        try:
+            with yt_dlp.YoutubeDL({"extract_flat": True, "playlistend": 12, "quiet": True, "no_warnings": True}) as tube:
+                found = pick_earth((tube.extract_info(url, download=False) or {}).get("entries"))
+        except Exception:
+            continue
+        if found:
+            return {**found, "at": time.time()}
+    return None
+
+
+def timelapse_file():
+    """The newest timelapse of the room (room_timelapse.py saves them in Videos), or None."""
+    found = sorted((Path.home() / "Videos").glob("Room timelapse *.mp4"), key=lambda p: p.stat().st_mtime)
+    return found[-1] if found else None
+
+
+def idle_seconds():
+    """Seconds since the keyboard or mouse was last touched."""
+    try:
+        import win32api
+        return (win32api.GetTickCount() - win32api.GetLastInputInfo()) / 1000.0
+    except Exception:
+        return 0.0
+
+
+MUSIC = Kept(_music, 5, retry=30, keep=90)
+MUSIC_IDLE = 30                    # seconds between looks at Spotify while the music screen isn't up
+EARTH = Kept(_earth, 3 * 3600, retry=600, keep=12 * 3600)
 MARKET = Kept(_market, 60, retry=45, keep=24 * 3600)
 EARNINGS = Kept(_earnings, 12 * 3600, retry=1800, keep=72 * 3600)
 LAB_STATE = Kept(_lab, 300, retry=300, keep=24 * 3600)
@@ -450,7 +631,24 @@ def snapshot(screen="", now=None, symbol=""):
         cast = WEBCAST.get(now)
         if cast and cast["id"] == launch.get("id"):
             out["launch"] = {**launch, "webcast": cast["url"]}
-    out["want"] = {key: want[key] for key in ("screen", "hold", "until", "symbol", "answer", "dark", "at")}
+    out["want"] = {key: want[key] for key in ("screen", "hold", "until", "symbol", "answer", "dark", "at", "morning")}
+    playing = want["film"]
+    out["want"]["film"] = playing and {key: playing.get(key) for key in ("kind", "id", "title", "at", "paused", "again")}
+    doc = want["doc"]
+    out["want"]["doc"] = doc and {"title": doc["title"], "page": doc["page"], "pages": len(doc["pages"]), "at": doc["at"],
+                                  **doc["pages"][min(doc["page"], len(doc["pages"]) - 1)]}
+    lights = (out["room"] or {}).get("lights")
+    out["room"] = {**(out["room"] or {}), "asleep": wall.looks_asleep(
+        datetime.datetime.fromtimestamp(now), lights, min(idle_seconds(), now - (want["at"] or 0)),
+        bool(playing or want["hold"]))}      # a film, or a screen asked to stay (a fire to fall asleep to), stays lit
+    if screen == "music" or now - MUSIC.at >= MUSIC_IDLE:
+        MUSIC.get(now)
+    out["music"] = MUSIC.value if MUSIC.value and now - MUSIC.at <= MUSIC.keep else None
+    if screen == "music" and want["hold"] and want["screen"] == "music":
+        match_lights(out["music"])
+    out["earth"] = EARTH.get(now) if screen == "earth" else EARTH.value
+    clip = timelapse_file()
+    out["timelapse"] = clip and {"name": clip.stem, "at": clip.stat().st_mtime}
     # Prices are worth a look on every screen's first poll (the page decides its turns from them), then only
     # while a screen that shows them is up.
     out["market"] = MARKET.get(now) if screen in MARKET_SCREENS or MARKET.value is None else MARKET.value
