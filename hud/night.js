@@ -1,5 +1,6 @@
-/* The night display: what the laptop on the shelf shows after dark. Reads /night-data (night_dash.py);
-   it shows, it never controls. Drawn on one canvas in a 1600 x 900 stage scaled to the screen.
+/* The night display: what the laptop on the shelf showed after dark and the bedroom projector shows now. Reads
+   /night-data (night_dash.py); it shows, it never controls. On the projector it runs inside Jarvis's app there with
+   the PC asleep: /night-data is then a note the PC left ("own": true) and night-own.js fetches the rest. Drawn on one canvas in a 1600 x 900 stage scaled to the screen.
 
    One slow sky of stars is always there. Every half minute or so the time takes the screen, each time with a
    different face (night-clocks.js: stars, drums, a dial, sand, words, a tunnel, blinds); between those, a plate:
@@ -13,7 +14,7 @@
    ?plate=clock&face=sand (hold one face of the clock), ?at=2026-12-03T06:25 (pretend it is that time). */
 'use strict';
 (() => {
-const K = window.NightKit, { TAU, RAD, clamp, lerp, smooth, easeOut, easeInOut, ink } = K;
+const K = window.NightKit, { TAU, RAD, clamp, lerp, or, smooth, easeOut, easeInOut, ink } = K;
 const params = new URLSearchParams(location.search);
 const cv = document.getElementById('sky'), ctx = cv.getContext('2d', { alpha: false });
 const glowA = document.createElement('canvas'), glowB = document.createElement('canvas');
@@ -38,16 +39,21 @@ const clockWords = ms => { const w = wall(ms); return `${(w.h + 11) % 12 + 1}:${
 
 /* ---------- What Jarvis knows (night_dash.py) ---------- */
 let data = { place: null, weather: null, launch: null, iss: null, room: {}, wake: {}, night: true };
-let heardAt = 0, dayPolls = 0, version = null, stale = false;
+let heardAt = 0, dayPolls = 0, version = null, stale = false, own = false;
 async function refresh() {
   let wait = 15000;
   try {
     const response = await fetch('/night-data', { cache: 'no-store' });
     if (response.status === 401) return location.replace('/login');
     if (!response.ok) throw new Error(response.status);
-    data = await response.json(); heardAt = performance.now();
-    if (Number.isNaN(pretend)) skew = data.now * 1000 - Date.now();
-    utcOffset = data.utc_offset ?? utcOffset;
+    const heard = await response.json(); heardAt = performance.now();
+    own = !!heard.own;
+    // By itself (the projector): the note is as old as the PC's bedtime, so the clock is this device's own, the
+    // forecast, the launch and the station are fetched from here, and nobody says whether the room is empty.
+    if (own) Object.assign(heard, window.NightOwn.read(heard, nowMs() / 1000));
+    else if (Number.isNaN(pretend)) skew = heard.now * 1000 - Date.now();
+    data = heard;
+    utcOffset = or(data.utc_offset, utcOffset);
     if (!data.weather || !data.place) wait = 4000;                 // still being fetched for the first time
     dayPolls = data.night === false ? dayPolls + 1 : 0;
     if (dayPolls >= 2 && !params.has('stay') && !pinned) return location.replace('/board');   // morning: the board's turn
@@ -104,7 +110,7 @@ const PULL = 2.7, LET_GO = 2.3, SPREAD = .3;   // seconds to gather, seconds to 
 // Where a gathered (or gathering) star is right now. p.fx/fy: where it set off from when that wasn't its place in the sky.
 function heldAt(s, out) {
   const p = s.pull, e = easeInOut((p.k - p.wait * SPREAD) / (1 - SPREAD));
-  const bx = p.fx ?? s.x, by = p.fy ?? s.y, dx = p.tx - bx, dy = p.ty - by, arc = Math.sin(Math.PI * e) * p.bend;
+  const bx = or(p.fx, s.x), by = or(p.fy, s.y), dx = p.tx - bx, dy = p.ty - by, arc = Math.sin(Math.PI * e) * p.bend;
   out.x = bx + dx * e - dy * arc; out.y = by + dy * e + dx * arc; out.e = e;
   return out;
 }
@@ -171,7 +177,7 @@ function drawSky(t, dt) {
 const WRITE = 2.6;
 const inked = (life, delay = 0, over = WRITE) => clamp((life - delay) / over);
 function words(runs, x, y, size, o = {}) {
-  return K.write(ctx, runs, x, y, size, { ...o, color: o.hot ? ink.hot(o.a ?? 1) : ink.line(o.a ?? 1), head: ink.hot(1), progress: o.p ?? 1 });
+  return K.write(ctx, runs, x, y, size, { ...o, color: o.hot ? ink.hot(or(o.a, 1)) : ink.line(or(o.a, 1)), head: ink.hot(1), progress: or(o.p, 1) });
 }
 const fit = (runs, most) => { const w = K.width(runs); return w <= most ? runs : runs.map(([text, size]) => [text, size * most / w]); };
 function line(x0, y0, x1, y1, a, width = 2, p = 1) {
@@ -583,12 +589,13 @@ function frame(stamp) {
 
 /* ---------- Leaving, staying awake, starting ---------- */
 function leave() {
+  if (own) return;   // on the projector there is no board to go back to
   try { localStorage.setItem('jarvis-night-hold', String(Date.now())); } catch (error) { /* private window */ }
   location.assign('/board');
 }
 document.getElementById('leave').addEventListener('click', leave);
 let moved = 0;
-addEventListener('pointermove', () => { if (++moved > 3) { hintUntil = clock + 3.5; document.body.classList.add('pointing'); clearTimeout(leave.timer); leave.timer = setTimeout(() => { document.body.classList.remove('pointing'); moved = 0; }, 3500); } });
+addEventListener('pointermove', () => { if (!own && ++moved > 3) { hintUntil = clock + 3.5; document.body.classList.add('pointing'); clearTimeout(leave.timer); leave.timer = setTimeout(() => { document.body.classList.remove('pointing'); moved = 0; }, 3500); } });
 async function stayAwake() {
   try { const lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { if (!document.hidden) stayAwake(); }); } catch (error) { /* the laptop's own settings decide */ }
 }

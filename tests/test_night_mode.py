@@ -19,36 +19,56 @@ REAL_PROJECTOR = night_mode._projector
 class TheProjectorAtNight(unittest.TestCase):
     def setUp(self):
         import projector
-        self.saved, self.on, self.lit = {}, True, True
+        self.saved, self.on, self.lit, self.shows, self.display = {}, True, True, "pc", True
 
         def picture(lit):
             self.lit = lit
+            return True
+
+        def night():
+            if self.display is None:
+                raise RuntimeError("the app hasn't been built")
+            if self.display:
+                self.shows = "night"
+            return self.display
+
+        def show_pc():
+            self.shows = "pc"
             return True
         for owner, name, value in ((night_mode, "_read", lambda: dict(self.saved)),
                                    (night_mode, "_write", lambda **c: self.saved.update(c)),
                                    (projector, "answers", lambda tries=2, timeout=1.0: self.on),
                                    (projector, "status", lambda: {"on": True, "picture": self.lit}),
-                                   (projector, "picture", picture)):
+                                   (projector, "picture", picture), (projector, "night", night),
+                                   (projector, "show_pc", show_pc)):
             patch = mock.patch.object(owner, name, value)
             patch.start()
             self.addCleanup(patch.stop)
 
-    def test_dark_for_the_night_and_lit_again_when_it_ends(self):
-        self.assertEqual(REAL_PROJECTOR(False), "the projector's picture is off")
-        self.assertFalse(self.lit)
-        self.assertEqual(REAL_PROJECTOR(True), "the projector's picture is back on")
-        self.assertTrue(self.lit)
+    def test_the_night_display_for_the_night_and_the_pc_again_when_it_ends(self):
+        self.assertEqual(REAL_PROJECTOR(True), "the night display is on the projector")
+        self.assertEqual((self.shows, self.lit), ("night", True))
+        self.assertEqual(REAL_PROJECTOR(False), "the projector is back on the PC's picture")
+        self.assertEqual(self.shows, "pc")
+        self.assertEqual(REAL_PROJECTOR(False), "")      # ended once: a second ending changes nothing
 
-    def test_one_that_was_already_dark_is_not_lit_in_the_morning(self):
+    def test_dark_when_the_display_cannot_be_put_up_and_lit_again_when_it_ends(self):
+        for self.display in (False, None):               # not confirmed in front; could not be sent at all
+            self.assertIn("its picture is off instead", REAL_PROJECTOR(True))
+            self.assertFalse(self.lit)
+            self.assertEqual(REAL_PROJECTOR(False), "the projector's picture is back on")
+            self.assertTrue(self.lit)
+
+    def test_one_that_was_already_dark_stays_dark_all_night_and_in_the_morning(self):
         self.lit = False
-        self.assertEqual(REAL_PROJECTOR(False), "")
         self.assertEqual(REAL_PROJECTOR(True), "")
-        self.assertFalse(self.lit)
+        self.assertEqual(REAL_PROJECTOR(False), "")
+        self.assertEqual((self.shows, self.lit), ("pc", False))
 
     def test_in_standby_nothing_is_tried(self):
         self.on = False
-        self.assertEqual(REAL_PROJECTOR(False), "")
-        self.assertNotIn("projector_dark", self.saved)
+        self.assertEqual(REAL_PROJECTOR(True), "")
+        self.assertNotIn("projector_night", self.saved)
 
 
 class NightDisplayFollowsNightMode(unittest.TestCase):

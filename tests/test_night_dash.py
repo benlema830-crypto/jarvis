@@ -187,12 +187,27 @@ class SnapshotTest(unittest.TestCase):
         self.assertTrue(found["night"])                 # 2 AM, Home Assistant silent: by the clock
         self.assertEqual(datetime.datetime.fromtimestamp(found["wake"]["next"]), at("2026-12-03T06:40"))
 
+    def test_the_note_for_a_display_that_runs_by_itself(self):
+        place = {"lat": 45.0, "lon": -93.0, "city": "Somewhere", "fahrenheit": True}
+        with mock.patch.object(night_dash, "PLACE", mock.Mock(value=None)),              mock.patch.object(night_dash, "_place", lambda: place):
+            found = night_dash.note(at("2026-12-03T02:10").timestamp())
+        self.assertTrue(found["own"])                   # the page fetches the forecast, the launch and the station
+        self.assertEqual(found["place"], place)
+        self.assertEqual(datetime.datetime.fromtimestamp(found["wake"]["next"]), at("2026-12-03T06:40"))
+        self.assertNotIn("weather", found)
+
+        def lost():
+            raise OSError("no network")
+        with mock.patch.object(night_dash, "PLACE", mock.Mock(value=None)), mock.patch.object(night_dash, "_place", lost):
+            self.assertIsNone(night_dash.note()["place"])      # the clock still shows
+
     def test_the_page_and_its_data_are_served(self):
         import brain
-        for route in ("/night", "/night.css", "/night.js", "/night-kit.js", "/night-land.js", "/night-clocks.js"):
+        for route in ("/night", "/night.css", "/night.js", "/night-kit.js", "/night-land.js", "/night-clocks.js",
+                      "/night-own.js"):
             self.assertTrue((brain.ROOT / "hud" / brain.ASSETS[route][0]).is_file(), route)
         page = (brain.ROOT / "hud" / "night.html").read_text(encoding="utf-8")
-        for script in ("/night-land.js", "/night-kit.js", "/night-clocks.js", "/night.js"):
+        for script in ("/night-land.js", "/night-kit.js", "/night-clocks.js", "/night-own.js", "/night.js"):
             self.assertIn(f'src="{script}"', page)
         self.assertNotIn("shell-orb", page)             # the orb is not part of the night display
 

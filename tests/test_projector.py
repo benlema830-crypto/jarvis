@@ -10,6 +10,7 @@ AWAKE = "  mWakefulness=Awake"
 PC = "  mCurrentFocus=Window{c486763 u0 com.mediatek.wwtv.tvcenter/com.mediatek.wwtv.tvcenter.nav.TurnkeyUiMainActivity}"
 HOME = "  mCurrentFocus=Window{adf5122 u0 com.android.tv.settings/com.android.tv.settings.MainSettings}"
 VOLUME = "[v] will control stream=3 (STREAM_MUSIC)\n[v] volume is 6 in range [0..15]"
+APP = "  mCurrentFocus=Window{1f2e3d4 u0 jarvis.projector/jarvis.projector.Show}"
 
 
 class Reached(unittest.TestCase):
@@ -19,6 +20,7 @@ class Reached(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.up, self.sent, self.focus, self.level, self.picture, self.light = True, [], PC, 6, "1", "1"
+        self.installed, self.takes_apps, self.pushed = 0, True, {}
 
         def shell(*commands, timeout=8):
             if not self.up:
@@ -28,7 +30,9 @@ class Reached(unittest.TestCase):
             said = []
             for command in commands:
                 if "am start" in command:
-                    self.focus = PC
+                    self.focus = APP if projector.APP in command else PC
+                if command.startswith("pm install") and self.takes_apps:
+                    self.installed = projector.APP_VERSION
                 if "--set" in command:
                     self.level = int(command.rsplit(" ", 1)[1])
                 if command.startswith("settings put global power_picture_off"):
@@ -39,9 +43,13 @@ class Reached(unittest.TestCase):
                             else VOLUME.replace("is 6", f"is {self.level}") if "volume" in command
                             else "  mStayOn=true" if "mStayOn" in command
                             else self.picture if command == "settings get global power_picture_off"
-                            else self.light if command == "cat " + projector.LIGHT else "")
+                            else self.light if command == "cat " + projector.LIGHT
+                            else f"    versionCode={self.installed} minSdk=24" if "versionCode" in command and self.installed
+                            else ("Success" if self.takes_apps else "Failure [INSTALL_FAILED]") if command.startswith("pm install")
+                            else "")
             return said
         for name, value in (("SEEN", Path(folder.name) / "seen.json"), ("_shell", shell),
+                            ("_push", lambda files, timeout=30: self.pushed.update(files)),
                             ("answers", lambda tries=2, timeout=1.0: self.up and (projector._answered() or True))):
             patch = mock.patch.object(projector, name, value)
             patch.start()
@@ -135,6 +143,69 @@ class DarkAndLit(Reached):
         projector.answers()
         self.up = False
         self.assertIn("only its remote", projector.control("on"))
+
+
+class ItsOwnApp(Reached):
+    """Jarvis's app on the projector, and the night display in it."""
+
+    def setUp(self):
+        super().setUp()
+        import night_dash
+        patch = mock.patch.object(night_dash, "note", lambda now=None: {"own": True, "place": None, "wake": {}})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_night_display_is_copied_over_and_started(self):
+        self.focus = HOME
+        self.assertTrue(projector.night(sleep=lambda s: None))
+        self.assertEqual(self.installed, projector.APP_VERSION)        # a projector without the app gets it first
+        for name in projector.NIGHT:
+            self.assertEqual(self.pushed[f"{projector.PAGES}/{name}"], projector.HUD / name)
+        self.assertIn(b'"own": true', self.pushed[f"{projector.PAGES}/night-data.json"])   # the page fetches for itself
+        self.assertTrue(any(f"am start -n {projector.APP}/.Show --es page night" in sent for sent in self.sent))
+        self.assertIn("the night display", projector.describe())
+
+    def test_an_app_already_there_is_not_installed_again(self):
+        self.installed = projector.APP_VERSION
+        projector.night(sleep=lambda s: None)
+        self.assertFalse(any("pm install" in sent for sent in self.sent))
+        self.assertNotIn("/data/local/tmp/jarvis-projector.apk", self.pushed)
+
+    def test_a_dark_projector_is_lit_for_it(self):
+        self.picture = self.light = "0"
+        self.assertIn("Confirmed", projector.control("night"))
+        self.assertEqual((self.picture, self.light), ("1", "1"))
+
+    def test_a_projector_that_refuses_the_app_is_said_so(self):
+        self.takes_apps = False
+        self.assertTrue(projector.control("night display").startswith("NOT DONE"))
+
+    def test_in_standby_it_is_not_tried(self):
+        self.up = False
+        self.assertTrue(projector.control("night").startswith("NOT DONE"))
+        self.assertEqual(self.pushed, {})
+
+    def test_every_file_the_page_loads_is_copied(self):
+        page = (projector.HUD / "night.html").read_text(encoding="utf-8")
+        import re
+        for name in re.findall(r'(?:src|href)="/([\w.-]+)"', page):
+            self.assertIn(name, projector.NIGHT)
+
+    def test_its_pages_stay_readable_by_its_old_browser(self):
+        # The projector's web view is Chrome 66: ?? and ?. are syntax errors there and stop the whole file.
+        import re
+        for name in projector.NIGHT:
+            if name.endswith(".js"):
+                code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (projector.HUD / name).read_text(encoding="utf-8"), flags=re.S)
+                for newer in ("??", "?.", ".matchAll(", ".replaceAll(", ".flat(", ".flatMap(", "Object.fromEntries("):
+                    found = [m.start() for m in re.finditer(re.escape(newer), code)
+                             if not (newer == "?." and code[m.end():m.end() + 1].isdigit())]     # a ? b : .5
+                    self.assertEqual(found, [], f"{name} uses {newer}")
+
+    def test_the_app_is_the_version_this_code_installs(self):
+        manifest = (projector.HUD.parent / "projector_app" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn(f'package="{projector.APP}"', manifest)
+        self.assertIn(f'android:versionCode="{projector.APP_VERSION}"', manifest)
 
 
 class TheRemote(Reached):

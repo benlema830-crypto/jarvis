@@ -109,6 +109,7 @@ ASSETS = {"/brain.css": ("brain.css", "text/css"), "/brain.js": ("brain.js", "te
           "/night": ("night.html", "text/html"), "/night.css": ("night.css", "text/css"),
           "/night.js": ("night.js", "text/javascript"), "/night-kit.js": ("night-kit.js", "text/javascript"),
           "/night-land.js": ("night-land.js", "text/javascript"), "/night-clocks.js": ("night-clocks.js", "text/javascript"),
+          "/night-own.js": ("night-own.js", "text/javascript"),
           # The wall: what the bedroom projector shows (wall.py changes it, wall_dash.py has its data).
           "/wall": ("wall.html", "text/html"), "/wall.css": ("wall.css", "text/css"),
           "/wall.js": ("wall.js", "text/javascript"), "/wall-market.js": ("wall-market.js", "text/javascript"),

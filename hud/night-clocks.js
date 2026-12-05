@@ -11,13 +11,13 @@
    dur is how long it holds the screen, stars how bright the sky stays behind it. */
 'use strict';
 window.NightClocks = T => {
-const K = window.NightKit, { TAU, clamp, lerp, smooth, easeOut, easeInOut, ink } = K;
+const K = window.NightKit, { TAU, clamp, lerp, or, smooth, easeOut, easeInOut, ink } = K;
 const { ctx, words, line, halo, inked, wall, calm, gather, releaseAll, LET_GO, DAYS, MONTHS, clockWords } = T;
 const CX = 800;
 const dateWords = ms => { const w = wall(ms); return `${DAYS[w.day]} · ${MONTHS[w.month]} ${w.date}`; };
 // Lettering somewhere between the ink and its hot highlight (heat 0..1): big numerals that stand out without going pale.
 const mixed = (heat, a) => { const c = ink.rgb.map((v, i) => Math.round(lerp(v, ink.hotRgb[i], heat))); return `rgba(${c[0]},${c[1]},${c[2]},${clamp(a * ink.gain)})`; };
-const warm = (runs, x, y, size, o = {}) => K.write(ctx, runs, x, y, size, { ...o, color: mixed(o.heat ?? .5, o.a ?? 1), head: ink.hot(1), progress: o.p ?? 1 });
+const warm = (runs, x, y, size, o = {}) => K.write(ctx, runs, x, y, size, { ...o, color: mixed(or(o.heat, .5), or(o.a, 1)), head: ink.hot(1), progress: or(o.p, 1) });
 const dateLine = (ms, life, a, delay = 2.2) => words(dateWords(ms), CX, 776, 42, { align: 'center', weight: .095, a: .78 * a, p: inked(life, delay, 1.8) });
 
 /* ---------- Stars ---------- */
@@ -61,7 +61,7 @@ const drums = {
     let total = 0;
     cols.forEach((c, i) => {
       if (!c.colon) c.w = c.spin ? Math.max(68 * c.size / 100, K.width(c.name(c.n), c.size)) : 68 * c.size / 100;
-      total += c.w + (i ? c.before ?? 44 : 0);
+      total += c.w + (i ? or(c.before, 44) : 0);
     });
     const show = smooth(life / .9), half = total / 2 + 70, rule = easeOut(inked(life, .3, 1.4));
     // The reading line: a rule above and below the row that counts, and a notch at each end pointing at it.
@@ -72,7 +72,7 @@ const drums = {
     }
     let x = CX - total / 2;
     cols.forEach((c, i) => {
-      x += i ? c.before ?? 44 : 0;
+      x += i ? or(c.before, 44) : 0;
       const mid = x + c.w / 2; x += c.w;
       if (c.colon) return warm(':', mid, cy + big / 2, big, { align: 'center', weight: .066, dot: 1, heat: .5, a: .9 * show });
       const rate = calm ? 60 : life < 2.4 && c.spin ? 2.5 : 9;

@@ -17,6 +17,12 @@ mode on the projector, then "allow" for this PC's key (data/projector-adb.key). 
     Its light source has a switch of its own, /sys/class/projector/led_onoff, which its own software
     (DangsService, read out of the projector) writes for its Bluetooth-speaker mode and which the debugging door
     may write too. Off there, the screen measured darker through the camera. picture() uses both.
+
+It also runs an app of Jarvis's own (projector_app/, built by scripts/build_projector_app.py), asked for the same
+day: "i removed the laptop dashboard that had the nightime red and black background, i want that to be on the
+projector now. also can we make apps on the projector". The app is one full-screen page; the pages are Jarvis's
+own web pages, left in the app's folder on the projector, so they run there with the PC asleep. night() puts the
+night display up that way. Its web view is Chrome 66: a page for it can't use ?? or ?. (tests/test_projector.py).
 """
 import json
 import re
@@ -35,6 +41,11 @@ INPUT_APP = "com.mediatek.wwtv.tvcenter"    # what is in front while it shows an
 STREAM = 3                                  # Android's media volume
 PICTURE = "power_picture_off"               # its "picture off" setting, named backwards: 1 shows the picture, 0 is black
 LIGHT = "/sys/class/projector/led_onoff"    # its light source (the laser): 1 lit, 0 off
+APP, APP_VERSION = "jarvis.projector", 1    # Jarvis's own app on it; the version is the one in projector_app's manifest
+APK = KEY.with_name("projector-app.apk")    # built by scripts/build_projector_app.py
+PAGES = f"/sdcard/Android/data/{APP}/files"   # where the app looks for the pages it shows
+HUD = KEY.parent.parent / "hud"
+NIGHT = ("night.html", "night.css", "night.js", "night-kit.js", "night-land.js", "night-clocks.js", "night-own.js")
 KEYS = {"up": "DPAD_UP", "down": "DPAD_DOWN", "left": "DPAD_LEFT", "right": "DPAD_RIGHT", "ok": "DPAD_CENTER",
         "select": "DPAD_CENTER", "enter": "DPAD_CENTER", "back": "BACK", "home": "HOME", "menu": "MENU",
         "settings": "SETTINGS", "play": "MEDIA_PLAY_PAUSE", "pause": "MEDIA_PLAY_PAUSE", "mute": "VOLUME_MUTE",
@@ -85,8 +96,8 @@ def off(grace=0.0):
     return time.time() - _seen[0] > grace
 
 
-def _shell(*commands, timeout=8):
-    """Run commands on the projector in one go; what each printed, in order."""
+def _door(work, timeout=8):
+    """Open its debugging door, hand the connection to work(device), close it again. What work returned."""
     from adb_shell.adb_device import AdbDeviceTcp
     from adb_shell.auth.sign_pythonrsa import PythonRSASigner
     with _lock:
@@ -94,7 +105,7 @@ def _shell(*commands, timeout=8):
         try:
             key = PythonRSASigner(Path(str(KEY) + ".pub").read_text(), KEY.read_text())
             device.connect(rsa_keys=[key], auth_timeout_s=4)
-            printed = device.shell("; echo @@@; ".join(commands), read_timeout_s=timeout)
+            done = work(device)
         except Exception as error:
             if not answers(tries=1):
                 raise Unreachable(f"The projector doesn't answer at {ADDRESS}: it is in standby or switched off "
@@ -107,7 +118,23 @@ def _shell(*commands, timeout=8):
             except Exception:
                 pass
     _answered()
+    return done
+
+
+def _shell(*commands, timeout=8):
+    """Run commands on the projector in one go; what each printed, in order."""
+    printed = _door(lambda device: device.shell("; echo @@@; ".join(commands), read_timeout_s=timeout), timeout)
     return [part.strip() for part in str(printed or "").split("@@@")]
+
+
+def _push(files, timeout=30):
+    """Copy files onto the projector: {where on the projector: a Path here, or the bytes themselves}."""
+    import io
+
+    def copy(device):
+        for where, what in files.items():
+            device.push(io.BytesIO(what) if isinstance(what, bytes) else str(what), where, read_timeout_s=timeout)
+    _door(copy, timeout)
 
 
 def _read(power, focus, volume, picture="1", light="1"):
@@ -209,6 +236,51 @@ def stay_awake(on=True):
     return ("mStayOn=true" in printed) == bool(on)
 
 
+# ---------- Jarvis's own app on it ----------
+
+def install():
+    """Jarvis's app on the projector, in the version this code expects. False when the projector refused it."""
+    found = re.search(r"versionCode=(\d+)", _shell(f"dumpsys package {APP} | grep versionCode")[0])
+    if found and int(found[1]) == APP_VERSION:
+        return True
+    if not APK.exists():
+        raise RuntimeError("Jarvis's projector app hasn't been built on this PC: run scripts/build_projector_app.py.")
+    _push({"/data/local/tmp/jarvis-projector.apk": APK})
+    return "Success" in _shell("pm install -r /data/local/tmp/jarvis-projector.apk", timeout=60)[0]
+
+
+def show(page, files, wait=8.0, sleep=time.sleep):
+    """Put one of Jarvis's own pages up on the projector, in its app. files: {name: a Path or bytes}, everything
+    the page is made of; it is copied over first, so the page then runs there without the PC. True once the app
+    is in front."""
+    now = status()
+    if not now["on"]:
+        raise Unreachable(f"The projector doesn't answer at {ADDRESS}: it is in standby or switched off.")
+    if not install():
+        raise RuntimeError("The projector didn't take Jarvis's app.")
+    _shell(f"mkdir -p {PAGES}")
+    _push({f"{PAGES}/{name}": what for name, what in files.items()})
+    if not now["picture"]:
+        picture(True)
+    _shell("input keyevent KEYCODE_WAKEUP", f"am start -n {APP}/.Show --es page {page}")
+    until = time.time() + wait
+    while time.time() < until:
+        sleep(1)
+        if status().get("app") == APP:
+            return True
+    return False
+
+
+def night(sleep=time.sleep):
+    """The night display (hud/night.html: the red and black clock, the horizon, the weather, the next launch, the
+    space station) on the projector. It carries on by itself when the PC sleeps: the PC leaves it a note with the
+    place and the alarm, and the page fetches the rest from there (hud/night-own.js)."""
+    import night_dash
+    files = {name: HUD / name for name in NIGHT}
+    files["night-data.json"] = json.dumps(night_dash.note()).encode()
+    return show("night", files, sleep=sleep)
+
+
 # ---------- what Jarvis says ----------
 
 def describe(now=None):
@@ -216,7 +288,8 @@ def describe(now=None):
     if not now["on"]:
         return ("The projector doesn't answer: it is in standby or switched off. Only its remote can switch it on."
                 if known() else f"The projector has never answered at {ADDRESS}, so nothing is known about it.")
-    showing = "the PC's picture" if now["pc"] else f"its own screens ({now['app'] or 'unknown app'}), not the PC's picture"
+    showing = ("the PC's picture" if now["pc"] else "the night display, in Jarvis's own app" if now["app"] == APP
+               else f"its own screens ({now['app'] or 'unknown app'}), not the PC's picture")
     state = {"awake": "on", "dreaming": "on, with its screensaver up", "asleep": "asleep"}.get(now["state"], now["state"])
     loud = "" if now["volume"] is None else f" Its volume is {now['volume']}%."
     if not now.get("picture", True):
@@ -233,6 +306,10 @@ def control(action, value=""):
         if action in ("pc", "hdmi", "computer", "wall", "input"):
             return ("Confirmed: the projector is showing the PC's picture." if show_pc()
                     else "NOT CONFIRMED: the projector was told to switch to the PC's picture but doesn't report it yet.")
+        if action in ("night", "night display", "night clock", "clock", "night dashboard"):
+            return ("Confirmed: the projector is showing the night display. It runs on the projector itself, so it "
+                    "carries on when the PC sleeps." if night()
+                    else "NOT CONFIRMED: the night display was sent to the projector but it doesn't report it in front.")
         if action in ("off", "dark", "picture off", "screen off"):
             return ("Confirmed: the projector's picture and light are off. It is still on underneath, so it can be lit again from here."
                     if picture(False) else "NOT CONFIRMED: the projector was told to switch its picture off but doesn't report it.")
@@ -269,6 +346,6 @@ def control(action, value=""):
             said = ("stays on with no screensaver until it is switched off" if awake
                     else "starts its screensaver after ten idle minutes again")
             return f"Confirmed: the projector {said}." if done else f"NOT CONFIRMED: the projector didn't report that it {said}."
-        return "NOT DONE: the projector takes status, on, off, pc, standby, volume, key, home and screensaver."
+        return "NOT DONE: the projector takes status, on, off, pc, night, standby, volume, key, home and screensaver."
     except (Unreachable, ValueError, RuntimeError) as error:
         return f"NOT DONE: {error}"

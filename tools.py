@@ -139,8 +139,8 @@ def pc_lights(action: str, what: str = "all") -> str:
 def night_mode(action: str) -> str:
     """Night mode, also called sleep mode, for the bedroom: the ceiling lights and lamp go off (presence keeps them
     off), this PC goes to sleep about 15 seconds later, the desk lights turn dim red while it sleeps (the monitor
-    strips and the keyboard, case and graphics card), the projector's picture goes off (it comes back when night
-    mode ends or the alarm rings), and the laptop on the shelf shows the night display. Use it
+    strips and the keyboard, case and graphics card), and the projector, if it is on, shows the night display
+    through the night (the red and black clock; the PC's picture comes back when night mode ends). Use it
     for "night mode", "sleep mode", "turn on night mode", "night mode off" or "is night mode on?". It ends by
     itself when the PC wakes in the morning. Turning it on puts the PC to sleep by itself: don't call
     sleep_computer as well. Sleep pauses any work running on this PC; the result lists it, pass that on.
@@ -184,12 +184,16 @@ def projector(action: str, value: str = "") -> str:
     """The bedroom projector itself (not what is on it: that is the wall tool): its picture on and off, which input
     it shows, its own volume, its screensaver, its remote's buttons and its standby. Use it for "turn the projector
     off", "projector on", "switch the projector to the PC", "the projector is showing a photo montage", "projector
-    volume to 40", "turn the projector up", "press home on the projector", "is the projector on?".
+    volume to 40", "turn the projector up", "press home on the projector", "is the projector on?", "put the night
+    display on the projector", "night clock on the projector".
 
     Args:
         action: status (on, dark or in standby, what it shows, its volume), off (its picture off: the screen goes
             dark but it stays on underneath, so on works; this is what "turn the projector off" means), on (its
             picture back), pc (bring the PC's picture up, out of its home screen, an app or its screensaver),
+            night (the night display on it: the red and black clock with the weather, the next launch and the
+            space station; it runs in Jarvis's own app on the projector, so it carries on with the PC asleep;
+            pc takes it down again),
             standby (really powered down: only when they say standby or "fully off"), volume, key (press buttons
             of its remote), home (its own home screen and apps), or screensaver.
         value: For volume: a number from 0 to 100, up, down or mute. For key: the buttons in order, from up, down,

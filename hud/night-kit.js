@@ -3,12 +3,14 @@
      Every glyph is a few strokes on a 100-unit cap height; the browser measures the curves once at start-up and
      from then on a glyph is plain points, which is what lets a word write itself on and stars settle along it.
    - The sun: where it is for a place and a time, and when it next crosses the horizon.
-   - The ink: one colour that runs from deep red at night to amber as morning comes. */
+   - The ink: one colour that runs from deep red at night to amber as morning comes.
+   Written for an old browser too: the projector's own web view is Chrome 66, which has no ?? and no ?. */
 'use strict';
 (() => {
 const TAU = Math.PI * 2, RAD = Math.PI / 180;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
+const or = (value, other) => value == null ? other : value;   // value ?? other, for the projector's old browser
 const smooth = t => { t = clamp(t); return t * t * (3 - 2 * t); };
 const easeOut = t => 1 - Math.pow(1 - clamp(t), 3);
 const easeInOut = t => { t = clamp(t); return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
@@ -90,7 +92,8 @@ function flatten(d) {
     }
     pts = null;
   };
-  for (const [, cmd, args] of d.matchAll(/([MLACZ])([^MLACZ]*)/g)) {
+  for (const step of d.match(/[MLACZ][^MLACZ]*/g) || []) {   // not matchAll: the projector's browser has none
+    const cmd = step[0], args = step.slice(1);
     const n = (args.match(/-?[\d.]+/g) || []).map(Number);
     if (cmd === 'M') { done(); cur = start = [n[0], n[1]]; pts = [n[0], n[1]]; }
     else if (cmd === 'L') { pts.push(n[0], n[1]); cur = [n[0], n[1]]; }
@@ -117,7 +120,7 @@ function glyph(ch) {
 // Whatever arrives (a mission name, a city) in the letters this alphabet has.
 function plain(text) {
   let out = '';
-  for (let ch of String(text ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase()) {
+  for (let ch of String(or(text, '')).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase()) {
     ch = SAME[ch] || ch;
     out += ch in GLYPHS ? ch : ' ';
   }
@@ -149,13 +152,13 @@ const width = (runs, size, track) => layout(runs, size, track).width;
 function write(ctx, runs, x, y, size, o = {}) {
   const { placed, width: w } = layout(runs, size, o.track);
   if (!placed.length) return w;
-  const progress = o.progress ?? 1, weight = o.weight ?? .085, overlap = .34;
+  const progress = or(o.progress, 1), weight = or(o.weight, .085), overlap = .34;
   if (progress <= 0) return w;
   let left = x - (o.align === 'center' ? w / 2 : o.align === 'right' ? w : 0);
   const span = 1 + overlap * (placed.length - 1), at = progress * span;
   ctx.save();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.strokeStyle = o.color || '#fff'; ctx.globalAlpha *= o.alpha ?? 1;
+  ctx.strokeStyle = o.color || '#fff'; ctx.globalAlpha *= or(o.alpha, 1);
   const heads = [], dots = [];
   placed.forEach((item, index) => {
     const local = progress >= 1 ? 1 : clamp(at - index * overlap);
@@ -167,7 +170,7 @@ function write(ctx, runs, x, y, size, o = {}) {
     for (const s of g.strokes) {
       if (ink <= 0) break;
       const p = s.pts;
-      if (s.dot) { dots.push(gx + p[0] * k, gy + p[1] * k, ctx.lineWidth * (o.dot ?? .82)); ink -= s.len; continue; }
+      if (s.dot) { dots.push(gx + p[0] * k, gy + p[1] * k, ctx.lineWidth * or(o.dot, .82)); ink -= s.len; continue; }
       ctx.moveTo(gx + p[0] * k, gy + p[1] * k);
       if (ink >= s.len) { for (let i = 2; i < p.length; i += 2) ctx.lineTo(gx + p[i] * k, gy + p[i + 1] * k); }
       else {
@@ -302,6 +305,6 @@ function noise(x, y) {
   return lerp(lerp(hash2(xi, yi), hash2(xi + 1, yi), u), lerp(hash2(xi, yi + 1), hash2(xi + 1, yi + 1), u), v);
 }
 
-window.NightKit = { TAU, RAD, clamp, lerp, smooth, easeOut, easeInOut, wrap180, rng, plain, width, write, along, drawing, trace,
+window.NightKit = { TAU, RAD, clamp, lerp, or, smooth, easeOut, easeInOut, wrap180, rng, plain, width, write, along, drawing, trace,
   sun, sunTimes, RISE, ink, noise, GLYPHS };
 })();

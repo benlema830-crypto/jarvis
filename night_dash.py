@@ -276,7 +276,22 @@ def snapshot(now=None):
     room = ROOM_STATE.get(now) or {"occupied": None, "lights": None}
     place = PLACE.get(now)
     return {"now": now, "utc_offset": local.astimezone().utcoffset().total_seconds(),
-            "place": {key: place[key] for key in ("lat", "lon", "city")} if place else None,
+            "place": {key: place[key] for key in ("lat", "lon", "city", "fahrenheit")} if place else None,
             "weather": WEATHER.get(now), "launch": LAUNCH.get(now), "iss": ISS.get(now), "room": room,
             "wake": {"prev": alarm["prev"], "next": alarm["next"]},
             "night": MODE.decide(local, room.get("lights"), alarm["today"], bool(room.get("night_mode")))}
+
+
+def note(now=None):
+    """What a display running by itself needs from the PC before the PC goes to sleep: the place, the clock's
+    offset and the alarm. The bedroom projector shows the night display that way (projector.night); "own" tells
+    the page to fetch the forecast, the launch and the station itself (hud/night-own.js)."""
+    now = now or time.time()
+    local = datetime.datetime.fromtimestamp(now)
+    try:
+        place = PLACE.value or _place()
+    except Exception:
+        place = None        # no sun, no forecast; the clock, the launch and the station still show
+    alarm = wake(local)
+    return {"own": True, "now": now, "utc_offset": local.astimezone().utcoffset().total_seconds(), "place": place,
+            "wake": {"prev": alarm["prev"], "next": alarm["next"]}}

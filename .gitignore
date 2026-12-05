@@ -21,3 +21,5 @@ vendor/rea/
 vendor/agent-desktop/
 # The glasses app config holds the glasses key (scripts/setup_glasses.py writes it)
 glasses/jarvis-aiui/config.js
+# Android build tools for the projector app are downloaded by scripts/build_projector_app.py, not kept in git
+vendor/android-build/

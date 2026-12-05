@@ -21,7 +21,10 @@ This side, in Jarvis:
     Windows gives about two seconds for this; sleep_computer does it before asking for sleep, with time to spare.
   - wake: pc_asleep is cleared, the colour flow and screen sync come back, and from 5 AM on night mode ends (the
     morning alarm wakes the PC five minutes early, so it ends before the alarm and the alarm runs as before).
-  - the laptop on the shelf: night_dash reads input_boolean.night_mode and shows the night display while it is on.
+  - the projector, when it is on: the night display goes up on it as the PC goes to sleep (_projector). It runs
+    on the projector itself, so it lasts the night; the PC's picture comes back when night mode ends.
+  - the laptop that showed the night display before (night_dash reads input_boolean.night_mode for it) left the
+    shelf 2026-12-05; its page still works if it comes back.
 """
 import ctypes
 import datetime
@@ -216,7 +219,7 @@ def after_wake(now=None):
             _switch(NIGHT, False, timeout=5)
             _cached.update(on=False, at=time.time())
             lines.append("night mode ended for the morning")
-            lines.append(_projector(True))
+            lines.append(_projector(False))
         except Exception as error:
             lines.append(f"night mode NOT ended ({error})")
     lines = [line for line in lines if line]
@@ -236,25 +239,40 @@ def _restore_pc():
     return " ".join(parts)
 
 
-def _projector(lit):
-    """The projector's picture off for the night, and on again when night mode ends: with the PC asleep it would
-    show a lit "no signal" screen until morning. Its picture, not its power: standby can't be undone from here
-    (projector.py), and with the picture off the alarm still plays through it. It is lit again only if this is
-    what darkened it. Words for the log; "" when there was nothing to do."""
+def _projector(night):
+    """The projector for the night, and back again when night mode ends. For the night it shows the night display,
+    which runs on the projector itself (projector.night) and so carries on while the PC sleeps: the owner asked
+    for that 2026-12-05 ("i removed the laptop dashboard ... i want that to be on the projector now"). If the
+    display can't be put up, its picture goes off instead: with the PC asleep it would otherwise show a lit "no
+    signal" screen until morning (its picture, not its power: standby can't be undone from here). A projector the
+    owner already switched dark is left dark. When night mode ends the PC's picture comes back, only if this is
+    what took it away. Words for the log; "" when there was nothing to do."""
     try:
         import projector
-        if lit:
-            if not _read().get("projector_dark"):
+        if not night:
+            did = _read().get("projector_night")
+            if not did:
                 return ""
-            _write(projector_dark=False)
+            _write(projector_night=None)
             if not projector.answers():
                 return ""
-            return "the projector's picture is back on" if projector.picture(True) else "the projector's picture NOT confirmed on"
+            if did == "dark":
+                return ("the projector's picture is back on" if projector.picture(True)
+                        else "the projector's picture NOT confirmed on")
+            return ("the projector is back on the PC's picture" if projector.show_pc()
+                    else "the projector NOT confirmed back on the PC's picture")
         if not projector.answers() or not projector.status()["picture"]:
             return ""
+        try:
+            if projector.night():
+                _write(projector_night="display")
+                return "the night display is on the projector"
+            said = "the night display NOT confirmed on the projector"
+        except Exception as error:
+            said = f"the night display could not be put on the projector ({error})"
         done = projector.picture(False)
-        _write(projector_dark=done)
-        return "the projector's picture is off" if done else "the projector's picture NOT confirmed off"
+        _write(projector_night="dark" if done else None)
+        return said + ("; its picture is off instead" if done else "; its picture NOT confirmed off either")
     except Exception as error:
         return f"the projector could not be reached ({error})"
 
@@ -277,7 +295,7 @@ def sleep_pc(delay=SLEEP_DELAY):
     working = tools.running_work()
     print(f"(Night mode: on, the PC sleeps in {delay} seconds"
           + (f"; this pauses {'; '.join(working)}" if working else "") + ")", flush=True)
-    threading.Thread(target=lambda: (lambda said: said and print(f"(Night mode: {said})", flush=True))(_projector(False)),
+    threading.Thread(target=lambda: (lambda said: said and print(f"(Night mode: {said})", flush=True))(_projector(True)),
                      daemon=True, name="night-projector").start()
     return working
 
@@ -311,7 +329,7 @@ def control(action):
         if _read().get("red"):
             lines.append(_restore_pc())
             _write(red=False)
-        lit = _projector(True)
+        lit = _projector(False)
         if lit:
             lines.append(lit[0].upper() + lit[1:] + ".")
         return " ".join(lines)
@@ -329,13 +347,13 @@ def control(action):
     paused = (f" This PAUSES work that is running now: {'; '.join(working)}. It picks up again when the PC wakes. "
               "Tell the user that in a few words." if working else "")
     return (f"Night mode is on. {room} The computer goes to sleep in {SLEEP_DELAY} seconds, and as it does the "
-            "monitor strips and the PC's own lights turn dim red; they go back to normal when it wakes. The laptop "
-            f"on the shelf switches to the night display within about half a minute.{paused}")
+            "monitor strips and the PC's own lights turn dim red; they go back to normal when it wakes. The projector, "
+            f"if it is on, is being switched to the night display for the night.{paused}")
 
 
 RULE = ("Night mode turns the room lights off, keeps presence from switching them back on, puts the PC to sleep, "
-        "turns the desk lights dim red while it sleeps, switches the projector's picture off and puts the night display "
-        "on the laptop. It ends when the "
+        "turns the desk lights dim red while it sleeps and puts the night display on the projector if it is on (a "
+        "projector already switched dark stays dark). It ends when the "
         "PC wakes in the morning (5 AM on), at 9:30 AM at the latest, or when asked.")
 
 

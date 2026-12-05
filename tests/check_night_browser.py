@@ -12,8 +12,10 @@ import argparse
 import datetime
 import json
 import math
+import re
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -21,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = {"/night": ("night.html", "text/html"), "/night.css": ("night.css", "text/css"),
          "/night.js": ("night.js", "text/javascript"), "/night-kit.js": ("night-kit.js", "text/javascript"),
          "/night-land.js": ("night-land.js", "text/javascript"),
-         "/night-clocks.js": ("night-clocks.js", "text/javascript")}
+         "/night-clocks.js": ("night-clocks.js", "text/javascript"),
+         "/night-own.js": ("night-own.js", "text/javascript")}
 PLATES = ("clock", "horizon", "weather", "launch", "station")
 FACES = ("stars", "drums", "dial", "sand", "words", "tunnel", "blinds")     # the looks the clock takes in turn
 SKIES = {"snow": (73, "snow", 0.6, 0.0), "rain": (63, "rain", 0.0, 3.2), "clear": (0, "clear skies", 0.0, 0.0),
@@ -57,6 +60,38 @@ def night_data(now, sky="snow", occupied=True):
             "night": True}
 
 
+def note(now):
+    """What the PC leaves a display that runs by itself (night_dash.note), written an hour ago."""
+    full = night_data(now)
+    return {"own": True, "now": now - 3600, "utc_offset": full["utc_offset"], "wake": full["wake"],
+            "place": dict(full["place"], fahrenheit=True)}
+
+
+def outside(route):
+    """Stand-ins for the three services the page asks itself when it runs alone, in the shapes they answer in."""
+    address, now = route.request.url, time.time()
+    if "open-meteo" in address:
+        body = {"current": {"time": "2026-12-03T02:00", "temperature_2m": 20.6, "apparent_temperature": 12.2,
+                            "weather_code": 73, "wind_speed_10m": 14.1, "wind_direction_10m": 315, "wind_gusts_10m": 24,
+                            "precipitation": 0.4, "rain": 0, "showers": 0, "snowfall": 0.6, "cloud_cover": 100, "is_day": 0},
+                "daily": {"temperature_2m_max": [28.2, 30], "temperature_2m_min": [14.1, 12],
+                          "precipitation_probability_max": [60, 20], "weather_code": [73, 3]}}
+    elif "thespacedevs" in address:
+        net = datetime.datetime.fromtimestamp(now + 38 * 3600, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        body = {"results": [{"id": "a", "name": "Falcon 9 Block 5 | CHORUS", "net": net, "status": {"abbrev": "Go"},
+                             "net_precision": {"abbrev": "SEC"}, "mission": {"name": "CHORUS"},
+                             "rocket": {"configuration": {"name": "Falcon 9"}},
+                             "pad": {"name": "Space Launch Complex 40", "location": {"name": "Cape Canaveral SFS, FL, USA"}},
+                             "launch_service_provider": {"name": "SpaceX"}}]}
+    else:
+        asked = [int(stamp) for stamp in address.split("timestamps=")[1].split("&")[0].split(",")]
+        path = {row[0]: row for row in station_track(asked[0] + 600)}
+        body = [{"timestamp": at, "latitude": path[at][1], "longitude": path[at][2], "altitude": 261.4, "velocity": 17136.2}
+                for at in asked if at in path]
+    route.fulfill(status=200, content_type="application/json", headers={"Access-Control-Allow-Origin": "*"},
+                  body=json.dumps(body))
+
+
 def serve(state):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -68,7 +103,8 @@ def serve(state):
                 name, kind = FILES[route]
                 body = (ROOT / "hud" / name).read_bytes()
             elif route == "/night-data":
-                body, kind = json.dumps(night_data(state["now"], state["sky"], state["occupied"])).encode(), "application/json"
+                answer = note(time.time()) if state.get("own") else night_data(state["now"], state["sky"], state["occupied"])
+                body, kind = json.dumps(answer).encode(), "application/json"
             elif route == "/ui-version":
                 body, kind = b'{"version": "check"}', "application/json"
             else:
@@ -137,6 +173,32 @@ def main():
             page.wait_for_timeout(13000)
             if page.evaluate(LIT) != 0:
                 problems.append("the room is empty and the screen is not black")
+            # By itself, as on the projector: the PC left a note an hour ago and answers nothing else. The page keeps
+            # its own time and fetches the forecast, the launch and the station from the services themselves.
+            state["own"] = True
+            page.route(re.compile(r"open-meteo|thespacedevs|wheretheiss"), outside)
+            page.goto(f"{base}/night")
+            try:
+                page.wait_for_function("window.nightDisplay && window.nightDisplay.data.weather && "
+                                       "window.nightDisplay.data.launch && window.nightDisplay.data.iss", timeout=40000)
+            except Exception:
+                problems.append("by itself: the forecast, the launch or the station never arrived")
+            else:
+                got = page.evaluate("window.nightDisplay.data")
+                if (got["weather"]["temp"], got["weather"]["words"], got["weather"]["snow"]) != (21, "snow", 0.6):
+                    problems.append(f"by itself: the forecast came out as {got['weather']}")
+                if got["launch"]["mission"] != "CHORUS" or not got["launch"]["exact"]:
+                    problems.append(f"by itself: the launch came out as {got['launch']}")
+                if len(got["iss"]["track"]) != 56:
+                    problems.append(f"by itself: the station's path has {len(got['iss']['track'])} points")
+                if got["room"] != {}:
+                    problems.append("by itself: the page thinks it knows whether the room is empty")
+                page.wait_for_timeout(1500)
+                near = {(datetime.datetime.now() + datetime.timedelta(seconds=s)).strftime("%I:%M %p").lstrip("0") for s in (-60, 0)}
+                if page.inner_text("#say") not in near:
+                    problems.append(f"by itself: the clock says {page.inner_text('#say')!r}, an hour-old note's time, not now")
+                if page.evaluate(LIT) < 40:
+                    problems.append("by itself: almost nothing is drawn")
         browser.close()
     server.shutdown()
     print("PASS" if not problems else "FAIL\n" + "\n".join(dict.fromkeys(problems)))
