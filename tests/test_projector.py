@@ -18,7 +18,7 @@ class Reached(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.up, self.sent, self.focus, self.level = True, [], PC, 6
+        self.up, self.sent, self.focus, self.level, self.picture = True, [], PC, 6, "1"
 
         def shell(*commands, timeout=8):
             if not self.up:
@@ -31,9 +31,12 @@ class Reached(unittest.TestCase):
                     self.focus = PC
                 if "--set" in command:
                     self.level = int(command.rsplit(" ", 1)[1])
+                if command.startswith("settings put global power_picture_off"):
+                    self.picture = command[-1]
                 said.append(AWAKE if "mWakefulness" in command else self.focus if "mCurrentFocus" in command
                             else VOLUME.replace("is 6", f"is {self.level}") if "volume" in command
-                            else "  mStayOn=true" if "mStayOn" in command else "")
+                            else "  mStayOn=true" if "mStayOn" in command
+                            else self.picture if command == "settings get global power_picture_off" else "")
             return said
         for name, value in (("SEEN", Path(folder.name) / "seen.json"), ("_shell", shell),
                             ("answers", lambda tries=2, timeout=1.0: self.up and (projector._answered() or True))):
@@ -78,7 +81,7 @@ class OnOrOff(Reached):
 class WhatItShows(Reached):
     def test_status_reads_its_state_its_picture_and_its_volume(self):
         self.assertEqual(projector.status(), {"on": True, "state": "awake", "app": "com.mediatek.wwtv.tvcenter",
-                                               "pc": True, "volume": 40})
+                                               "pc": True, "picture": True, "volume": 40})
         self.up = False
         self.assertEqual(projector.status(), {"on": False})
 
@@ -103,6 +106,26 @@ class WhatItShows(Reached):
         self.up = False
         with mock.patch.object(wall, "projector_on", lambda screens=None: True):
             self.assertEqual(wall._on_the_projector(), "")
+
+
+class DarkAndLit(Reached):
+    def test_off_is_its_picture_and_on_brings_it_back(self):
+        self.assertIn("Confirmed: the projector's picture is off", projector.control("off"))
+        self.assertEqual(self.picture, "0")
+        self.assertIn("picture off: dark", projector.control("status"))
+        self.assertEqual(projector.control("on"), "Confirmed: the projector's picture is on.")
+        self.assertEqual(self.picture, "1")
+        self.assertFalse([c for c in self.sent if "KEYCODE_SLEEP" in c])
+
+    def test_putting_something_on_the_wall_lights_a_dark_projector(self):
+        self.picture = "0"
+        self.assertTrue(projector.show_pc())
+        self.assertEqual(self.picture, "1")
+
+    def test_on_cannot_undo_standby(self):
+        projector.answers()
+        self.up = False
+        self.assertIn("only its remote", projector.control("on"))
 
 
 class TheRemote(Reached):

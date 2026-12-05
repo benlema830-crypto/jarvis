@@ -7,8 +7,12 @@ projector's own photo montage and nothing on the PC could bring the PC's picture
 It is reached over Wi-Fi through Android's debugging door (ADB, port 5555). The owner opened it that night: developer
 mode on the projector, then "allow" for this PC's key (data/projector-adb.key). Measured the same night:
   - switching it to the PC's input works;
-  - standby works, but in standby it leaves the Wi-Fi, so nothing sent from here wakes it: only its remote does;
-  - in standby Windows still lists it as a screen, so whether it answers here is the only way to know it is on.
+  - standby works, but in standby it leaves the Wi-Fi, so nothing sent from here wakes it: only its remote does
+    (wake-over-network was switched on and tried with it in standby: 90 seconds of wake packets, no answer);
+  - in standby Windows still lists it as a screen, so whether it answers here is the only way to know it is on;
+  - its "picture off" setting is the off that can be undone from here: the screen goes dark, it stays awake and on
+    the network, sound keeps playing (a tone through its speakers measured the same by microphone), and the
+    setting brings the picture back. A button press sent from here did not bring it back; the setting does.
 """
 import json
 import re
@@ -25,6 +29,7 @@ TRUST = 14 * 86400                          # how long after its last answer no 
 PC_INPUT = "com.mediatek.tvinput/.hdmi.HDMIInputService/HW5"      # HDMI 1, where the PC's cable goes
 INPUT_APP = "com.mediatek.wwtv.tvcenter"    # what is in front while it shows an input
 STREAM = 3                                  # Android's media volume
+PICTURE = "power_picture_off"               # its "picture off" setting, named backwards: 1 shows the picture, 0 is dark
 KEYS = {"up": "DPAD_UP", "down": "DPAD_DOWN", "left": "DPAD_LEFT", "right": "DPAD_RIGHT", "ok": "DPAD_CENTER",
         "select": "DPAD_CENTER", "enter": "DPAD_CENTER", "back": "BACK", "home": "HOME", "menu": "MENU",
         "settings": "SETTINGS", "play": "MEDIA_PLAY_PAUSE", "pause": "MEDIA_PLAY_PAUSE", "mute": "VOLUME_MUTE",
@@ -100,29 +105,39 @@ def _shell(*commands, timeout=8):
     return [part.strip() for part in str(printed or "").split("@@@")]
 
 
-def _read(power, focus, volume):
+def _read(power, focus, volume, picture="1"):
     level = re.search(r"volume is (\d+) in range \[(\d+)\.\.(\d+)\]", volume)
     app = re.search(r" u0 ([\w.]+)", focus)
     state = re.search(r"mWakefulness=(\w+)", power)
     return {"on": True, "state": state[1].lower() if state else "",
-            "app": app[1] if app else "", "pc": bool(app) and app[1] == INPUT_APP,
+            "app": app[1] if app else "", "pc": bool(app) and app[1] == INPUT_APP, "picture": picture.strip() != "0",
             "volume": round(100 * int(level[1]) / int(level[3])) if level and int(level[3]) else None}
 
 
 def status():
     """What it is doing: {"on": False} in standby; otherwise awake, dreaming (its screensaver) or asleep, the app in
-    front, whether that is the PC's picture, and its volume as a percentage."""
+    front, whether that is the PC's picture, whether its picture is lit, and its volume as a percentage."""
     if not answers():
         return {"on": False}
     return _read(*_shell("dumpsys power | grep mWakefulness=", "dumpsys window | grep mCurrentFocus",
-                         f"media volume --stream {STREAM} --get")[:3])
+                         f"media volume --stream {STREAM} --get", f"settings get global {PICTURE}")[:4])
+
+
+def picture(on):
+    """Its light on or off while the projector itself stays awake and reachable: dark, and able to be lit again
+    from here, which standby is not. True when the setting reads back as asked."""
+    printed = _shell(f"settings put global {PICTURE} {1 if on else 0}", "sleep 1", f"settings get global {PICTURE}")[-1]
+    return printed.strip() == ("1" if on else "0")
 
 
 def show_pc(wait=8.0, sleep=time.sleep):
-    """Bring the PC's picture up, out of its home screen, an app or its screensaver. True once it is in front."""
+    """Bring the PC's picture up, out of its home screen, an app, its screensaver or the dark. True once it is in
+    front."""
     now = status()
     if not now["on"]:
         raise Unreachable(f"The projector doesn't answer at {ADDRESS}: it is in standby or switched off.")
+    if not now["picture"]:
+        picture(True)
     if now["pc"] and now["state"] == "awake":
         return True
     _shell("input keyevent KEYCODE_WAKEUP",
@@ -196,6 +211,8 @@ def describe(now=None):
     showing = "the PC's picture" if now["pc"] else f"its own screens ({now['app'] or 'unknown app'}), not the PC's picture"
     state = {"awake": "on", "dreaming": "on, with its screensaver up", "asleep": "asleep"}.get(now["state"], now["state"])
     loud = "" if now["volume"] is None else f" Its volume is {now['volume']}%."
+    if not now.get("picture", True):
+        return f"The projector is on with its picture off: dark, and it can be lit again from here.{loud}"
     return f"The projector is {state}, showing {showing}.{loud}"
 
 
@@ -208,7 +225,15 @@ def control(action, value=""):
         if action in ("pc", "hdmi", "computer", "wall", "input"):
             return ("Confirmed: the projector is showing the PC's picture." if show_pc()
                     else "NOT CONFIRMED: the projector was told to switch to the PC's picture but doesn't report it yet.")
-        if action in ("standby", "off", "sleep"):
+        if action in ("off", "dark", "picture off", "screen off"):
+            return ("Confirmed: the projector's picture is off. It is still on underneath, so it can be lit again from here."
+                    if picture(False) else "NOT CONFIRMED: the projector was told to switch its picture off but doesn't report it.")
+        if action in ("on", "light", "picture on", "screen on", "wake"):
+            if not answers():
+                return "NOT DONE: the projector is in standby or switched off, and only its remote can switch it on."
+            return ("Confirmed: the projector's picture is on." if picture(True)
+                    else "NOT CONFIRMED: the projector was told to switch its picture on but doesn't report it.")
+        if action in ("standby", "sleep", "power off"):
             return ("Confirmed: the projector is in standby. Only its remote can switch it back on."
                     if standby() else "NOT CONFIRMED: the projector was told to go to standby but still answers.")
         if action == "volume":
@@ -236,6 +261,6 @@ def control(action, value=""):
             said = ("stays on with no screensaver until it is switched off" if awake
                     else "starts its screensaver after ten idle minutes again")
             return f"Confirmed: the projector {said}." if done else f"NOT CONFIRMED: the projector didn't report that it {said}."
-        return "NOT DONE: the projector takes status, pc, standby, volume, key, home and screensaver."
+        return "NOT DONE: the projector takes status, on, off, pc, standby, volume, key, home and screensaver."
     except (Unreachable, ValueError, RuntimeError) as error:
         return f"NOT DONE: {error}"

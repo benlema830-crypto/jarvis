@@ -6,6 +6,51 @@ import night_dash
 import night_mode
 
 
+def setUpModule():
+    """The real projector is never switched from here: each test that cares gives its own stand-in."""
+    patch = mock.patch.object(night_mode, "_projector", lambda lit: "")
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
+REAL_PROJECTOR = night_mode._projector
+
+
+class TheProjectorAtNight(unittest.TestCase):
+    def setUp(self):
+        import projector
+        self.saved, self.on, self.lit = {}, True, True
+
+        def picture(lit):
+            self.lit = lit
+            return True
+        for owner, name, value in ((night_mode, "_read", lambda: dict(self.saved)),
+                                   (night_mode, "_write", lambda **c: self.saved.update(c)),
+                                   (projector, "answers", lambda tries=2, timeout=1.0: self.on),
+                                   (projector, "status", lambda: {"on": True, "picture": self.lit}),
+                                   (projector, "picture", picture)):
+            patch = mock.patch.object(owner, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_dark_for_the_night_and_lit_again_when_it_ends(self):
+        self.assertEqual(REAL_PROJECTOR(False), "the projector's picture is off")
+        self.assertFalse(self.lit)
+        self.assertEqual(REAL_PROJECTOR(True), "the projector's picture is back on")
+        self.assertTrue(self.lit)
+
+    def test_one_that_was_already_dark_is_not_lit_in_the_morning(self):
+        self.lit = False
+        self.assertEqual(REAL_PROJECTOR(False), "")
+        self.assertEqual(REAL_PROJECTOR(True), "")
+        self.assertFalse(self.lit)
+
+    def test_in_standby_nothing_is_tried(self):
+        self.on = False
+        self.assertEqual(REAL_PROJECTOR(False), "")
+        self.assertNotIn("projector_dark", self.saved)
+
+
 class NightDisplayFollowsNightMode(unittest.TestCase):
     def test_night_mode_means_the_night_display_at_any_hour(self):
         mode = night_dash.Mode()

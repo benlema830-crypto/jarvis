@@ -216,8 +216,10 @@ def after_wake(now=None):
             _switch(NIGHT, False, timeout=5)
             _cached.update(on=False, at=time.time())
             lines.append("night mode ended for the morning")
+            lines.append(_projector(True))
         except Exception as error:
             lines.append(f"night mode NOT ended ({error})")
+    lines = [line for line in lines if line]
     if lines:
         print(f"(Night mode: the PC is awake: {'; '.join(lines)})", flush=True)
     return "; ".join(lines)
@@ -232,6 +234,29 @@ def _restore_pc():
     except Exception as error:
         parts.append(f"screen sync NOT back on ({error})")
     return " ".join(parts)
+
+
+def _projector(lit):
+    """The projector's picture off for the night, and on again when night mode ends: with the PC asleep it would
+    show a lit "no signal" screen until morning. Its picture, not its power: standby can't be undone from here
+    (projector.py), and with the picture off the alarm still plays through it. It is lit again only if this is
+    what darkened it. Words for the log; "" when there was nothing to do."""
+    try:
+        import projector
+        if lit:
+            if not _read().get("projector_dark"):
+                return ""
+            _write(projector_dark=False)
+            if not projector.answers():
+                return ""
+            return "the projector's picture is back on" if projector.picture(True) else "the projector's picture NOT confirmed on"
+        if not projector.answers() or not projector.status()["picture"]:
+            return ""
+        done = projector.picture(False)
+        _write(projector_dark=done)
+        return "the projector's picture is off" if done else "the projector's picture NOT confirmed off"
+    except Exception as error:
+        return f"the projector could not be reached ({error})"
 
 
 # ---------- night mode on: the PC goes to sleep ----------
@@ -252,6 +277,8 @@ def sleep_pc(delay=SLEEP_DELAY):
     working = tools.running_work()
     print(f"(Night mode: on, the PC sleeps in {delay} seconds"
           + (f"; this pauses {'; '.join(working)}" if working else "") + ")", flush=True)
+    threading.Thread(target=lambda: (lambda said: said and print(f"(Night mode: {said})", flush=True))(_projector(False)),
+                     daemon=True, name="night-projector").start()
     return working
 
 
@@ -284,6 +311,9 @@ def control(action):
         if _read().get("red"):
             lines.append(_restore_pc())
             _write(red=False)
+        lit = _projector(True)
+        if lit:
+            lines.append(lit[0].upper() + lit[1:] + ".")
         return " ".join(lines)
     lights = {}
     deadline = time.monotonic() + 6
@@ -304,7 +334,8 @@ def control(action):
 
 
 RULE = ("Night mode turns the room lights off, keeps presence from switching them back on, puts the PC to sleep, "
-        "turns the desk lights dim red while it sleeps and puts the night display on the laptop. It ends when the "
+        "turns the desk lights dim red while it sleeps, switches the projector's picture off and puts the night display "
+        "on the laptop. It ends when the "
         "PC wakes in the morning (5 AM on), at 9:30 AM at the latest, or when asked.")
 
 
