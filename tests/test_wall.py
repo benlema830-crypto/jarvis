@@ -123,12 +123,38 @@ class Answers(Kept):
 class WhichScreen(unittest.TestCase):
     ONE = [{"Device": r"\\.\DISPLAY1", "Flags": 1, "Monitor": (0, 0, 3840, 2160)}]
     TWO = ONE + [{"Device": r"\\.\DISPLAY2", "Flags": 0, "Monitor": (3840, 0, 6400, 1440)}]
-    THREE = TWO + [{"Device": r"\\.\DISPLAY3", "Flags": 0, "Monitor": (6400, 0, 10240, 2160)}]
+    THREE = TWO + [{"Device": r"\\.\DISPLAY3", "Flags": 0, "Monitor": (6400, 0, 10240, 2160),
+                    "Id": r"MONITOR\MST0030\{4d36e96e-e325-11ce-bfc1-08002be10318}\0003"}]
 
-    def test_the_projector_is_the_screen_added_last(self):
+    def test_the_wall_goes_on_the_projector(self):
         self.assertEqual(wall.pick_screen(self.THREE)["Device"], r"\\.\DISPLAY3")
-        self.assertEqual(wall.pick_screen(self.TWO)["Device"], r"\\.\DISPLAY2")
-        self.assertEqual(wall.pick_screen(self.ONE)["Device"], r"\\.\DISPLAY1")
+        self.assertEqual(wall.pick_screen(list(reversed(self.THREE)))["Device"], r"\\.\DISPLAY3")
+        self.assertTrue(wall.projector_on(self.THREE))
+
+    def test_with_the_projector_off_it_lands_on_no_monitor(self):
+        self.assertFalse(wall.projector_on(self.TWO))
+        with self.assertRaises(ValueError):
+            wall.pick_screen(self.TWO)
+        self.assertEqual(wall.pick_screen(self.TWO, "2")["Device"], r"\\.\DISPLAY2")
+
+    def test_following_the_projector_acts_only_when_it_changes(self):
+        states = iter([False, False, True, True, False, False])   # the first is how it was at startup
+        done, switched_on = [], []
+
+        def sleep(_):
+            if not hasattr(sleep, "n"):
+                sleep.n = 0
+            sleep.n += 1
+            if sleep.n > 5:
+                raise StopIteration
+
+        with mock.patch.object(wall, "projector_on", lambda: next(states)), \
+                mock.patch.object(wall, "open_window", lambda: done.append("open") or "opened"), \
+                mock.patch.object(wall, "close_window", lambda: done.append("close") or "closed"):
+            with self.assertRaises(StopIteration):
+                wall.follow_projector(lambda: switched_on.append(1), sleep=sleep, log=lambda _: None)
+        self.assertEqual(done, ["open", "close"])
+        self.assertEqual(switched_on, [1])
 
     def test_a_screen_can_be_named(self):
         self.assertEqual(wall.pick_screen(self.THREE, "2")["Device"], r"\\.\DISPLAY2")

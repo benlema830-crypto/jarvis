@@ -1666,6 +1666,21 @@ def main():
             except Exception as e:
                 print(f"(Couldn't return to the chosen speaker: {e!r})", flush=True)
     threading.Thread(target=speaker_watch, daemon=True, name="speaker-watch").start()
+
+    def sound_off_projector():
+        """Windows makes the projector the default output when it appears (it did on 2026-12-04), which took
+        Spotify and the wall's own sound off the Bose. Put it back; the projector's sound is for a movie."""
+        import bluetooth_audio
+        import presence_greeting
+        from pycaw.pycaw import AudioUtilities
+        time.sleep(5)  # its sound device comes up a moment after its screen
+        bluetooth_audio._com()
+        if "dangbei" in (AudioUtilities.GetSpeakers().FriendlyName or "").casefold():
+            bluetooth_audio.set_default(presence_greeting.SPEAKER)
+
+    import wall
+    threading.Thread(target=wall.follow_projector, args=(sound_off_projector,),
+                     kwargs={"log": lambda line: print(line, flush=True)}, daemon=True, name="projector-watch").start()
     import room_camera
     if morning_wakeup.start(hud.commands.put, gather_greeting_context, lambda: turns.last_user,
                             speaker_ready=bedroom_speaker_ready,

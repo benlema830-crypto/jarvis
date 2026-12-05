@@ -13,7 +13,9 @@ What the page shows is one small file, data/wall.json, written here and read by 
     answer   what Jarvis put up: a headline, cards and perhaps a picture (kept in data/wall/)
     dark     the wall is switched off: a black page, until it is switched on again
 
-Nothing here needs the projector: the page opens on any screen of the PC.
+The page opens on the projector by itself (PROJECTOR), or on a monitor when one is asked for by name. Jarvis
+follows the projector (follow_projector): switched on, the wall opens on it; switched off, the wall closes, so it
+never lands full screen on a monitor when Windows takes the projector's screen away.
 """
 import json
 import os
@@ -51,6 +53,7 @@ COINS = {"BTC", "ETH", "SOL", "DOGE", "XRP", "PEPE", "ADA", "AVAX", "LINK", "LTC
 EDGE = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+PROJECTOR = "MST0030"     # the Dangbei Mars Pro, as Windows lists its monitor (plugged in 2026-12-04, DISPLAY3)
 TICKER_MINUTES, ANSWER_MINUTES = 10, 5
 MAX_PICTURE = 12_000_000
 
@@ -206,13 +209,27 @@ def _window():
 
 
 def _screens():
+    """The PC's screens, each with its monitor's id ("Id") so the projector can be told from the monitors."""
     import win32api
-    return [win32api.GetMonitorInfo(handle) for handle, _, _ in win32api.EnumDisplayMonitors()]
+    found = []
+    for handle, _, _ in win32api.EnumDisplayMonitors():
+        screen = win32api.GetMonitorInfo(handle)
+        try:
+            screen["Id"] = win32api.EnumDisplayDevices(screen["Device"], 0).DeviceID
+        except Exception:      # no monitor details: it can still be picked by number
+            screen["Id"] = ""
+        found.append(screen)
+    return found
+
+
+def projector_on(screens=None):
+    """Windows has the projector as a screen: it is plugged in and switched on."""
+    return any(PROJECTOR in s.get("Id", "") for s in (_screens() if screens is None else screens))
 
 
 def pick_screen(screens, target=""):
-    """Which screen the wall opens on. A number or 'primary' picks that one. Otherwise the projector: the screen
-    added after the two monitors, when there is one; else the monitor that isn't the main one."""
+    """Which screen the wall opens on. A number or 'primary' picks that one. Otherwise the projector, and when
+    Windows doesn't have it (switched off), nowhere: a full-screen wall on a monitor would be in the way."""
     target = str(target or "").strip().lower()
     number = re.fullmatch(r"(?:display\s*|monitor\s*|screen\s*)?(\d+)", target)
     if number:
@@ -222,8 +239,10 @@ def pick_screen(screens, target=""):
         return named[0]
     if target in ("primary", "main", "first"):
         return next(s for s in screens if s["Flags"] & 1)
-    others = sorted((s for s in screens if not s["Flags"] & 1), key=lambda s: s["Device"])
-    return others[-1] if others else screens[0]
+    projector = [s for s in screens if PROJECTOR in s.get("Id", "")]
+    if not projector:
+        raise ValueError("The projector is off (Windows doesn't see it). Name a monitor to put the wall on one.")
+    return projector[0]
 
 
 def window_open():
@@ -313,6 +332,25 @@ def close_window():
     if window_open():
         return "NOT CONFIRMED: asked the wall's window to close, and it is still there."
     return "The wall's window is closed."
+
+
+def follow_projector(on_switched_on=None, every=5, sleep=time.sleep, log=print):
+    """Runs for good: the projector switched on, the wall opens on it; switched off, the wall closes. Only the
+    change acts, so a wall closed or opened by hand stays that way while the projector stays as it is."""
+    was = projector_on()
+    while True:
+        sleep(every)
+        try:
+            now = projector_on()
+            if now and not was:
+                log(f"(Projector on: {open_window()})")
+                if on_switched_on:
+                    on_switched_on()
+            elif was and not now:
+                log(f"(Projector off: {close_window()})")
+            was = now
+        except Exception as error:      # tried again at the next look
+            log(f"(The wall couldn't follow the projector: {error})")
 
 
 # ---------- what Jarvis says ----------
