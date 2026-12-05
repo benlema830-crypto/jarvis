@@ -1688,6 +1688,8 @@ def main():
                 print(f"({cinema.stop()})", flush=True)      # the projector was switched off mid-film: movie night is over
             else:
                 print(f"({screen_sync.fit('picture' if cinema.is_on() else 'monitors')})", flush=True)
+                if cinema.is_on() and not cinema._blackout_processes():
+                    cinema._monitors(True)      # a restart of Jarvis takes the black monitor windows down with it
         except Exception as e:
             print(f"(The monitor strips couldn't be pointed: {e})", flush=True)
 

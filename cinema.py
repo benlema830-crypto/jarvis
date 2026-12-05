@@ -8,7 +8,8 @@ On:
     from switching them back on until the room has been empty three minutes.
   - the strips behind the monitors follow the bottom edge of the projector's picture (screen_sync.fit "picture"),
     or sit at a dim amber ("dim"), or go off ("off"). A film whose service protects its picture (Netflix and the
-    like) reaches screen capture as black, so the strips stay dark for those: that is the service, not a fault.
+    like) reaches screen capture as black, and with the capture running every screen flickered black and red
+    (2026-12-04), so for those the capture is stopped while it plays (wall._capture) and the strips sit at amber.
   - both monitors go black, so nothing glows under the picture (scripts/blackout.py: a click or Esc on one brings
     them back; the PC is untouched and whatever is running carries on).
   - the film starts on the wall, if one was named (wall.play: a file, a link, or a service by name).
@@ -173,9 +174,18 @@ def start(play="", lights="sync", sound=""):
             saved["sound"] = _default_sound()
         except Exception:
             pass
+    protected = False
+    if mode == "sync" and str(play or "").strip():
+        try:      # a service's own page: its picture can't be followed (it reaches screen capture as black, and the
+            protected = wall.film_for(play)["kind"] == "web"      # capture makes the screens flicker), so a dim glow
+        except ValueError:
+            pass
+        mode = "dim" if protected else mode
     saved["strips"] = mode
     _write(saved)
     said = [_room_lights(False), _strips(mode), _monitors(True)]
+    if protected:
+        said.insert(2, "(They can't follow this one: the service protects its picture.)")
     if str(sound or "").strip().lower() in ("projector", "dangbei", "projector speakers"):
         said.append("Sound is on the projector's speakers." if _sound(PROJECTOR_SOUND)
                     else "NOT CONFIRMED: the projector's speakers could not be made the PC's sound output.")

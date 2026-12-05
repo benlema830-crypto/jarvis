@@ -143,5 +143,36 @@ class WhereTheStripsLook(unittest.TestCase):
             sync.layouts(self.BASE, False, "picture")
 
 
+class HeldForAProtectedFilm(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.running, self.did = True, []
+        for name, value in (("HELD", Path(folder.name) / "held.json"),
+                            ("_rpc", lambda body: {"info": {}} if self.running else None),
+                            ("_stop", lambda: self.did.append("stop") or setattr(self, "running", False)),
+                            ("_start", lambda: self.did.append("start") or setattr(self, "running", True)),
+                            ("_wake_outputs", lambda: self.did.append("wake"))):
+            patch = mock.patch.object(sync, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_stopped_for_the_film_and_started_again_after(self):
+        self.assertTrue(sync.hold_capture())
+        self.assertTrue(sync.hold_capture())            # asked twice: still one hold
+        self.assertEqual(self.did, ["stop"])
+        self.assertTrue(sync.release_capture())
+        self.assertEqual(self.did, ["stop", "start", "wake"])
+        self.assertFalse(sync.release_capture())        # nothing left to put back
+
+    def test_screen_sync_that_was_off_stays_off(self):
+        self.running = False
+        self.assertFalse(sync.hold_capture())
+        self.assertFalse(sync.release_capture())
+        self.assertEqual(self.did, [])
+
+
 if __name__ == "__main__":
     unittest.main()

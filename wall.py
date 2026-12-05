@@ -746,6 +746,27 @@ def _media_key():
     win32api.keybd_event(0xB3, 0, win32con.KEYEVENTF_KEYUP, 0)
 
 
+def _capture(on):
+    """Screen sync's capture off while a service's page plays, and back after (screen_sync.hold_capture has why).
+    Never stops a film from starting or ending: a failure here is only said."""
+    try:
+        import screen_sync
+        return screen_sync.release_capture() if on else screen_sync.hold_capture()
+    except Exception as error:
+        print(f"(Screen sync could not be {'resumed' if on else 'paused'} for the film: {error})", flush=True)
+        return False
+
+
+def end_closed_film(now=None):
+    """A service's page closed by hand ends the film: the wall takes its turns again and screen sync comes back.
+    True when that happened."""
+    playing = state(now)["film"]
+    if not playing or playing["kind"] != "web" or (now or time.time()) - playing["at"] < 60 or _page_windows():
+        return False
+    control("stop")
+    return True
+
+
 def follow_projector(on_switched_on=None, every=5, sleep=time.sleep, log=print, on_switched_off=None):
     """Runs for good: the projector switched on, the wall opens on it; switched off, the wall closes. Only the
     change acts, so a wall closed or opened by hand stays that way while the projector stays as it is."""
@@ -763,6 +784,8 @@ def follow_projector(on_switched_on=None, every=5, sleep=time.sleep, log=print, 
                 if on_switched_off:
                     on_switched_off()
             was = now
+            if end_closed_film():
+                log("(The film's page was closed: the wall is taking turns again)")
         except Exception as error:      # tried again at the next look
             log(f"(The wall couldn't follow the projector: {error})")
 
@@ -799,9 +822,12 @@ def control(action, target="", minutes=0):
     if action == "play":
         playing = play(target)
         if playing["kind"] == "web":
+            held = _capture(False)
             return (f"{playing['title']} is opening in a page of its own on the projector. {ensure_window()} "
-                    f"{open_page(playing['url'])} If it asks to sign in, that is done once, there, by the owner.")
+                    f"{open_page(playing['url'])} If it asks to sign in, that is done once, there, by the owner."
+                    + (" Screen sync is paused until it stops (with a protected film it makes the screens flicker)." if held else ""))
         close_page()
+        _capture(True)
         return f"Playing {playing['title'] or 'the video'} on the wall. " + ensure_window()
     if action in ("pause", "resume", "restart", "stop"):
         was = state()["film"]
@@ -809,6 +835,7 @@ def control(action, target="", minutes=0):
         if was and was["kind"] == "web":
             if action == "stop":
                 close_page()
+                _capture(True)
             elif action != "restart" and was.get("paused") != (action == "pause"):
                 _media_key()
         return {"pause": "Paused.", "resume": "Playing again.", "restart": "From the start.",
@@ -827,6 +854,7 @@ def control(action, target="", minutes=0):
         except ValueError:
             pass
         close_page()
+        _capture(True)
     if action in ("off", "dark"):
         dark(True)
         return "The wall is switched off: a black page until it is switched on again. Its window was left open."

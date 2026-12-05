@@ -15,7 +15,9 @@ class Kept(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        for name, value in (("PATH", self.folder / "wall.json"), ("FILES", self.folder / "wall")):
+        self.capture = []      # screen sync is never really stopped or started from here
+        for name, value in (("PATH", self.folder / "wall.json"), ("FILES", self.folder / "wall"),
+                            ("_capture", lambda on: self.capture.append(on) or True)):
             patch = mock.patch.object(wall, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -346,6 +348,29 @@ class Films(Kept):
     def test_only_the_film_that_is_playing_is_served(self):
         wall.play("https://youtu.be/dQw4w9WgXcQ")
         self.assertIsNone(wall.film_file())
+
+    def test_a_services_film_pauses_screen_sync_until_it_stops(self):
+        # 2026-12-04: Netflix on the projector with the capture running made every screen flicker black and red.
+        with mock.patch.object(wall, "ensure_window", lambda: "Its window is open."), mock.patch.object(wall, "close_page", lambda: False),                 mock.patch.object(wall, "open_page", lambda url: "Its page is open on the projector."):
+            self.assertIn("Screen sync is paused", wall.control("play", "netflix"))
+            self.assertEqual(self.capture, [False])
+            wall.control("pause")
+            self.assertEqual(self.capture, [False])
+            wall.control("stop")
+            self.assertEqual(self.capture, [False, True])
+            wall.control("play", "netflix")
+            wall.control("show", "sky")
+            self.assertEqual(self.capture, [False, True, False, True])
+
+    def test_a_services_page_closed_by_hand_ends_the_film(self):
+        with mock.patch.object(wall, "ensure_window", lambda: "Its window is open."), mock.patch.object(wall, "close_page", lambda: False),                 mock.patch.object(wall, "open_page", lambda url: "open."), mock.patch.object(wall, "_page_windows", lambda: []):
+            wall.control("play", "netflix")
+            started = wall.state()["film"]["at"]
+            self.assertFalse(wall.end_closed_film(started + 20))        # its page may still be on its way up
+            self.assertTrue(wall.end_closed_film(started + 90))
+            self.assertIsNone(wall.state()["film"])
+            self.assertEqual(self.capture, [False, True])
+            self.assertFalse(wall.end_closed_film(started + 200))
 
     def test_asking_for_another_screen_ends_the_film(self):
         with mock.patch.object(wall, "ensure_window", lambda: "Its window is open."), mock.patch.object(wall, "close_page", lambda: False):

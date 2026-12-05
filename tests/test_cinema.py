@@ -86,6 +86,12 @@ class MovieNight(unittest.TestCase):
         with self.assertRaises(ValueError):
             cinema.control("sideways")
 
+    def test_a_services_film_gets_a_dim_glow_since_its_picture_cannot_be_followed(self):
+        said = cinema.start("interstellar on netflix")
+        self.assertIn("dim amber", said)
+        self.assertIn("protects its picture", said)
+        self.assertNotIn(("fit", "picture"), self.did)
+
     def test_a_film_that_will_not_start_is_said_so(self):
         with mock.patch.object(wall, "control", side_effect=ValueError("That file isn't there.")):
             self.assertIn("NOT DONE: the film was not started (That file isn't there.)", cinema.start("gone.mp4"))

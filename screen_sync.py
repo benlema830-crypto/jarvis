@@ -5,6 +5,7 @@ Switching it is done through HyperHDR's local API; the result is read back from 
 which report whether they are receiving the live stream. The controller addresses come from HyperHDR's own
 settings, so they stay right if the strips are re-pointed there.
 """
+import json
 import os
 import sqlite3
 import subprocess
@@ -252,6 +253,33 @@ def _stop():
     while time.monotonic() < deadline and _rpc({"command": "serverinfo"}) is not None:
         time.sleep(POLL)
     time.sleep(1)      # its settings file is let go a moment after it stops answering
+
+
+HELD = BASE.with_name("screen-sync-held.json")      # there while the capture is stopped for a protected film
+
+
+def hold_capture():
+    """Stop HyperHDR while a film from a service that protects its picture (Netflix and the like) plays. Its screen
+    capture sees such a film as black anyway, and the two running together made every screen flicker black and red
+    with the graphics driver logging an error each time (2026-12-04, the first film on the projector). True when it
+    was running, which release_capture() then puts back."""
+    running = _rpc({"command": "serverinfo"}) is not None
+    if running:
+        HELD.parent.mkdir(parents=True, exist_ok=True)
+        HELD.write_text(json.dumps({"at": time.time()}), encoding="utf-8")
+        _stop()
+    return running or HELD.exists()
+
+
+def release_capture():
+    """Start HyperHDR again if hold_capture() stopped it. True when it did."""
+    if not HELD.exists():
+        return False
+    HELD.unlink()
+    if _rpc({"command": "serverinfo"}) is None:
+        _start()
+        _wake_outputs()
+    return True
 
 
 def fit(aim="monitors", projector=None):
