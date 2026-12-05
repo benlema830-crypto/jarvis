@@ -162,6 +162,16 @@ class NightModeOnSleepsThePC(unittest.TestCase):
         self.assertTrue(self.look(True, True))
         self.sleep.assert_not_called()
 
+    def test_ended_somewhere_else_the_projector_goes_back_to_the_pc(self):
+        # Switched off on the phone, or by Home Assistant at 9:30 while the PC slept: nothing here ended it.
+        saved = {"projector_night": "display"}
+        with mock.patch.object(night_mode, '_read', lambda: dict(saved)),              mock.patch.object(night_mode, '_projector', side_effect=lambda night: saved.clear() or "back") as back:
+            self.assertTrue(self.look(True, True))         # still on: the night display stays
+            back.assert_not_called()
+            self.assertFalse(self.look(True, False))
+            self.assertFalse(self.look(False, False))      # put back once, not at every look
+        back.assert_called_once_with(False)
+
     def test_home_assistant_not_answering_is_not_a_switch(self):
         self.assertFalse(self.look(False, None))
         self.assertTrue(self.look(True, None))

@@ -302,12 +302,18 @@ def sleep_pc(delay=SLEEP_DELAY):
 
 def _watch(last):
     """One look at the switch. last: what the look before saw. Switched on in Home Assistant (the phone, a
-    dashboard) since then: the PC goes to sleep. Returns what to remember for the next look."""
+    dashboard) since then: the PC goes to sleep. Off, with the projector still as night mode left it (switched
+    off on the phone, or by Home Assistant at 9:30 while the PC slept): the projector goes back to the PC's
+    picture. Returns what to remember for the next look."""
     on = is_on(fresh=True)
     if on is None:
         return last
     if on and last is False:
         sleep_pc()
+    if not on and _read().get("projector_night"):
+        said = _projector(False)
+        if said:
+            print(f"(Night mode: off: {said})", flush=True)
     return on
 
 
