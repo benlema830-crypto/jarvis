@@ -311,6 +311,11 @@ def describe():
     return _follower[0].describe() if _follower[0] else "The empty-room rule isn't running."
 
 
+def keeps_dark():
+    """This rule put the projector's light out for an empty room and has not seen anyone back yet."""
+    return bool(_follower[0] and _follower[0].is_dark)
+
+
 def start():
     """Follow the room. False when Home Assistant isn't configured or the owner switched the rule off
     (preferences: room_power false)."""

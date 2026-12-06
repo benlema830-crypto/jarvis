@@ -23,6 +23,17 @@ day: "i removed the laptop dashboard that had the nightime red and black backgro
 projector now. also can we make apps on the projector". The app is one full-screen page; the pages are Jarvis's
 own web pages, left in the app's folder on the projector, so they run there with the PC asleep. night() puts the
 night display up that way. Its web view is Chrome 66: a page for it can't use ?? or ?. (tests/test_projector.py).
+
+Asked for 2026-12-05, later the same night ("I want to further customize the projector now that we are in
+developer mode"; the owner picked all four offered):
+  - its home screen is Jarvis's (home_screen(); the screen is Home.java and projector_app/assets/home.html);
+  - its laser's power follows what it shows (Dimmer): lowest under the night display, lower late at night, full by
+    day and for a film. brightness() is the node its own menu writes (read out of its ProjectorFunction app):
+    /sys/class/projector/brightness, 100 to 200 for its "custom" 0 to 10. The room camera's picture measured
+    darker at 100 than at 200, three times out of three;
+  - Dangbei's extras are switched off, not removed (extras());
+  - switched on with its remote it goes to the PC's picture (jarvis.py, projector_switched_on).
+It has no root: its start-up logo and what its remote's power button does can't be changed.
 """
 import json
 import re
@@ -41,9 +52,19 @@ INPUT_APP = "com.mediatek.wwtv.tvcenter"    # what is in front while it shows an
 STREAM = 3                                  # Android's media volume
 PICTURE = "power_picture_off"               # its "picture off" setting, named backwards: 1 shows the picture, 0 is black
 LIGHT = "/sys/class/projector/led_onoff"    # its light source (the laser): 1 lit, 0 off
-APP, APP_VERSION = "jarvis.projector", 1    # Jarvis's own app on it; the version is the one in projector_app's manifest
+BRIGHT = "/sys/class/projector/brightness"  # its laser's power: 100 (lowest) to 200 (full); 0 to 3 are its own presets
+LEVELS = {"night display": 0, "late": 60, "film": 100, "day": 100}      # what the Dimmer sets, in percent
+LATE = (22, 7)                              # from this hour to this hour the room is dark and full power glares
+OWN_HOME = "com.oversea.aslauncher/.ui.main.MainActivity"      # Dangbei's home screen
+# Dangbei's extras, switched off by extras(False): its photo-montage screensaver, its poster wall, its browser,
+# its community and "contact us" apps and a music tab that was never opened. Left alone: settings, the file
+# manager, screen casting, the keyboard and everything the projector itself runs on.
+EXTRAS = ("net.emotn.screensaver", "com.dangbei.lerad.videoposter", "com.emotn.browser", "com.emton.community",
+          "com.emotn.feedback", "com.dangbei.dbmusic.dbos.tab")
+APP, APP_VERSION = "jarvis.projector", 2    # Jarvis's own app on it; the version is the one in projector_app's manifest
 APK = KEY.with_name("projector-app.apk")    # built by scripts/build_projector_app.py
 PAGES = f"/sdcard/Android/data/{APP}/files"   # where the app looks for the pages it shows
+HOME = f"{APP}/.Home"                        # Jarvis's home screen in that app
 HUD = KEY.parent.parent / "hud"
 NIGHT = ("night.html", "night.css", "night.js", "night-kit.js", "night-land.js", "night-clocks.js", "night-own.js")
 KEYS = {"up": "DPAD_UP", "down": "DPAD_DOWN", "left": "DPAD_LEFT", "right": "DPAD_RIGHT", "ok": "DPAD_CENTER",
@@ -137,22 +158,34 @@ def _push(files, timeout=30):
     _door(copy, timeout)
 
 
-def _read(power, focus, volume, picture="1", light="1"):
+def _percent(node):
+    """The brightness node's number as a percentage; its own presets (0 to 3) count as full. None: unreadable."""
+    node = str(node).strip()
+    if not node.isdigit():
+        return None
+    return int(node) - 100 if 100 <= int(node) <= 200 else 100
+
+
+def _read(power, focus, volume, picture="1", light="1", bright=""):
     level = re.search(r"volume is (\d+) in range \[(\d+)\.\.(\d+)\]", volume)
-    app = re.search(r" u0 ([\w.]+)", focus)
+    app = re.search(r" u0 ([\w.]+)(/[\w.]+)?", focus)
     state = re.search(r"mWakefulness=(\w+)", power)
     return {"on": True, "state": state[1].lower() if state else "",
             "app": app[1] if app else "", "pc": bool(app) and app[1] == INPUT_APP, "picture": picture.strip() != "0" and light.strip() != "0",
+            "home": bool(app) and ((app[1] == APP and (app[2] or "").endswith(".Home")) or app[1] == OWN_HOME.split("/")[0]),
+            "brightness": _percent(bright),
             "volume": round(100 * int(level[1]) / int(level[3])) if level and int(level[3]) else None}
 
 
 def status():
     """What it is doing: {"on": False} in standby; otherwise awake, dreaming (its screensaver) or asleep, the app in
-    front, whether that is the PC's picture, whether its picture is lit, and its volume as a percentage."""
+    front, whether that is the PC's picture or a home screen, whether its picture is lit, its laser's power and its
+    volume, both as percentages."""
     if not answers():
         return {"on": False}
     return _read(*_shell("dumpsys power | grep mWakefulness=", "dumpsys window | grep mCurrentFocus",
-                         f"media volume --stream {STREAM} --get", f"settings get global {PICTURE}", f"cat {LIGHT}")[:5])
+                         f"media volume --stream {STREAM} --get", f"settings get global {PICTURE}", f"cat {LIGHT}",
+                         f"cat {BRIGHT}")[:6])
 
 
 def picture(on):
@@ -181,6 +214,7 @@ def show_pc(wait=8.0, sleep=time.sleep):
     while time.time() < until:
         sleep(1)
         if status().get("pc"):
+            _nudge()
             return True
     return False
 
@@ -236,6 +270,116 @@ def stay_awake(on=True):
     return ("mStayOn=true" in printed) == bool(on)
 
 
+def brightness(percent=None):
+    """Its laser's power, 0 (its lowest: dim, not off) to 100: read it, or set it. What it is afterwards, None when
+    it doesn't say. Set the way its own menu sets its "custom" brightness, and its menu is told the new value."""
+    steps = []
+    if percent is not None:
+        want = max(0, min(100, int(percent)))
+        steps = [f"echo {100 + want} > {BRIGHT}", f"settings put global projector_brightness_value {round(want / 10)}"]
+    return _percent(_shell(*steps, f"cat {BRIGHT}")[-1])
+
+
+def extras(show=False):
+    """Dangbei's extras (EXTRAS) switched off, or back on with show. Nothing is removed from the projector. The
+    names of the ones that did not take it; one that is no longer on the projector is not counted."""
+    verb = "enable" if show else "disable-user --user 0"
+    printed = _shell(*(f"pm {verb} {name}" for name in EXTRAS), "pm list packages -d", "pm list packages", timeout=30)
+    off, there = (set(re.findall(r"package:([\w.]+)", text)) for text in printed[-2:])
+    return [name for name in EXTRAS if name in there and (name in off) == bool(show)]
+
+
+def home_screen(jarvis=True):
+    """Whose home screen its Home button and its start-up land on: Jarvis's (Home in its app) or Dangbei's own
+    again. True when the projector names that one as its home screen afterwards."""
+    if jarvis and not install():
+        raise RuntimeError("The projector didn't take Jarvis's app.")
+    want = HOME if jarvis else OWN_HOME
+    printed = _shell(f"cmd package set-home-activity {want}", "sleep 1",
+                     "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+    return want in printed[-1]
+
+
+class Dimmer:
+    """Keeps the laser's power at what suits what the projector shows (LEVELS). A power asked for by voice holds
+    until what it shows changes: the night display going up or coming down, a film starting or ending, the hour
+    turning late or day. A dark projector is left alone."""
+
+    def __init__(self, status, film, hour, set_level):
+        self.status, self.film, self.hour, self.set_level = status, film, hour, set_level
+        self.context = None         # what it last showed: a key of LEVELS
+        self.level = None           # what its power should be: that context's own, or what was asked for since
+
+    def _context(self, now):
+        if now.get("app") == APP and not now.get("home"):
+            return "night display"
+        if self.film():
+            return "film"
+        late, day = LATE
+        return "late" if self.hour() >= late or self.hour() < day else "day"
+
+    def poll(self):
+        """Look, and set its power when it is not what it should be. The power set, or None when nothing was."""
+        now = self.status()
+        if not now.get("on"):
+            return None
+        context = self._context(now)
+        if context != self.context:
+            self.context, self.level = context, LEVELS[context]
+        if not now.get("picture", True) or now.get("brightness") == self.level:
+            return None
+        self.set_level(self.level)
+        return self.level
+
+    def ask(self, percent=None):
+        """A power asked for (or, with None, back to its usual one). What the projector reports afterwards."""
+        now = self.status()
+        if not now.get("on"):
+            raise Unreachable(f"The projector doesn't answer at {ADDRESS}: it is in standby or switched off.")
+        self.context = self._context(now)
+        self.level = LEVELS[self.context] if percent is None else max(0, min(100, int(percent)))
+        return self.set_level(self.level)
+
+
+_dimmer = [None]
+
+
+def _nudge():
+    """What it shows just changed: its power follows now, not at the Dimmer's next look."""
+    try:
+        if _dimmer[0]:
+            _dimmer[0].poll()
+    except Exception:
+        pass
+
+
+def start_dimmer(every=60, log=print):
+    """The Dimmer, running for good. False when it is switched off (preferences: "projector_auto_brightness": false)."""
+    import preferences
+    if preferences.read().get("projector_auto_brightness") is False:
+        return False
+
+    def film():
+        import cinema
+        return cinema.is_on()
+    dimmer = Dimmer(status, film, lambda: time.localtime().tm_hour, brightness)
+    _dimmer[0] = dimmer
+
+    def loop():
+        while True:
+            try:
+                level = dimmer.poll()
+                if level is not None:
+                    log(f"(Projector brightness: {level}% for {dimmer.context})")
+            except Unreachable:
+                pass                # it went to standby between two commands
+            except Exception as error:
+                log(f"(The projector's brightness could not be followed: {error})")
+            time.sleep(every)
+    threading.Thread(target=loop, daemon=True, name="projector-dimmer").start()
+    return True
+
+
 # ---------- Jarvis's own app on it ----------
 
 def install():
@@ -267,6 +411,7 @@ def show(page, files, wait=8.0, sleep=time.sleep):
     while time.time() < until:
         sleep(1)
         if status().get("app") == APP:
+            _nudge()
             return True
     return False
 
@@ -288,10 +433,13 @@ def describe(now=None):
     if not now["on"]:
         return ("The projector doesn't answer: it is in standby or switched off. Only its remote can switch it on."
                 if known() else f"The projector has never answered at {ADDRESS}, so nothing is known about it.")
-    showing = ("the PC's picture" if now["pc"] else "the night display, in Jarvis's own app" if now["app"] == APP
+    showing = ("the PC's picture" if now["pc"] else "its home screen" if now.get("home")
+               else "the night display, in Jarvis's own app" if now["app"] == APP
                else f"its own screens ({now['app'] or 'unknown app'}), not the PC's picture")
     state = {"awake": "on", "dreaming": "on, with its screensaver up", "asleep": "asleep"}.get(now["state"], now["state"])
     loud = "" if now["volume"] is None else f" Its volume is {now['volume']}%."
+    if now.get("brightness") is not None and now["brightness"] < 100:
+        loud = f" Its laser is at {now['brightness']}% power.{loud}"
     if not now.get("picture", True):
         return f"The projector is on with its picture and light off: dark, and it can be lit again from here.{loud}"
     return f"The projector is {state}, showing {showing}.{loud}"
@@ -340,12 +488,48 @@ def control(action, value=""):
         if action == "home":
             press("home")
             return "Home was pressed. " + describe()
+        if action in ("brightness", "bright", "dim", "power", "laser"):
+            number = re.search(r"\d+", value)
+            if value in ("", "status"):
+                level = brightness()
+                return ("The projector doesn't say what its laser's power is." if level is None
+                        else f"The projector's laser is at {level}% power.")
+            if value in ("auto", "automatic", "usual", "normal", "reset"):
+                if not _dimmer[0]:
+                    return "NOT DONE: the projector's automatic brightness is switched off."
+                level = _dimmer[0].ask(None)
+                return f"Confirmed: the projector's laser is back at its usual {level}% for {_dimmer[0].context}."
+            if value in ("up", "brighter", "down", "dimmer", "lower", "higher"):
+                target = (brightness() or 0) + (20 if value in ("up", "brighter", "higher") else -20)
+            elif value in ("full", "max", "high"):
+                target = 100
+            elif value in ("low", "min", "lowest"):
+                target = 0
+            elif number:
+                target = int(number[0])
+            else:
+                return "NOT DONE: say a brightness from 0 to 100, up, down, full, low or auto."
+            level = _dimmer[0].ask(target) if _dimmer[0] else brightness(target)
+            held = " It stays there until what the projector shows changes." if _dimmer[0] else ""
+            return f"Confirmed: the projector's laser is at {level}% power.{held}"
+        if action in ("extras", "bloat", "tidy", "dangbei"):
+            show = value in ("on", "back", "show", "restore", "enable")
+            left = extras(show)
+            said = "back on" if show else "switched off (nothing was removed; 'extras on' brings them back)"
+            return (f"Confirmed: Dangbei's extras are {said}." if not left
+                    else f"NOT CONFIRMED: these did not take it: {', '.join(left)}.")
+        if action in ("home screen", "homescreen", "launcher"):
+            own = value in ("dangbei", "own", "its own", "stock", "original", "off")
+            whose = "Dangbei's own" if own else "Jarvis's"
+            return (f"Confirmed: the projector's home screen is {whose}." if home_screen(not own)
+                    else f"NOT CONFIRMED: the projector doesn't name {whose} as its home screen.")
         if action in ("screensaver", "stay awake", "stay_awake"):
             awake = value not in ("on", "allow", "back")
             done = stay_awake(awake)
             said = ("stays on with no screensaver until it is switched off" if awake
                     else "starts its screensaver after ten idle minutes again")
             return f"Confirmed: the projector {said}." if done else f"NOT CONFIRMED: the projector didn't report that it {said}."
-        return "NOT DONE: the projector takes status, on, off, pc, night, standby, volume, key, home and screensaver."
+        return ("NOT DONE: the projector takes status, on, off, pc, night, standby, volume, brightness, key, home, "
+                "screensaver, extras and home screen.")
     except (Unreachable, ValueError, RuntimeError) as error:
         return f"NOT DONE: {error}"

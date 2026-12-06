@@ -86,7 +86,7 @@ def main():
     pictures(WORK / "res" / "drawable")
     run(BUILD_TOOLS / "aapt2.exe", "compile", "--dir", WORK / "res", "-o", WORK / "res.zip")
     run(BUILD_TOOLS / "aapt2.exe", "link", "-o", WORK / "bare.apk", "-I", ANDROID,
-        "--manifest", SOURCE / "AndroidManifest.xml", WORK / "res.zip")
+        "--manifest", SOURCE / "AndroidManifest.xml", "-A", SOURCE / "assets", WORK / "res.zip")
     run(java, "-jar", TOOLS / "ecj.jar", "-source", "1.8", "-target", "1.8", "-nowarn", "-bootclasspath", ANDROID,
         "-d", WORK / "classes", SOURCE / "src")
     run(java, "-cp", BUILD_TOOLS / "lib" / "d8.jar", "com.android.tools.r8.D8", "--lib", ANDROID, "--min-api", "24",

@@ -182,10 +182,12 @@ def movie_night(action: str, play: str = "", lights: str = "sync", sound: str = 
 @beta_tool(eager_input_streaming=True)
 def projector(action: str, value: str = "") -> str:
     """The bedroom projector itself (not what is on it: that is the wall tool): its picture on and off, which input
-    it shows, its own volume, its screensaver, its remote's buttons and its standby. Use it for "turn the projector
+    it shows, its own volume, its laser's brightness, its screensaver, its remote's buttons, its home screen and
+    its standby. Use it for "turn the projector
     off", "projector on", "switch the projector to the PC", "the projector is showing a photo montage", "projector
     volume to 40", "turn the projector up", "press home on the projector", "is the projector on?", "put the night
-    display on the projector", "night clock on the projector".
+    display on the projector", "night clock on the projector", "projector brightness 40", "dim the projector",
+    "the projector is too bright", "bring the Dangbei apps back".
 
     Args:
         action: status (on, dark or in standby, what it shows, its volume), off (its picture off: the screen goes
@@ -195,8 +197,13 @@ def projector(action: str, value: str = "") -> str:
             space station; it runs in Jarvis's own app on the projector, so it carries on with the PC asleep;
             pc takes it down again),
             standby (really powered down: only when they say standby or "fully off"), volume, key (press buttons
-            of its remote), home (its own home screen and apps), or screensaver.
-        value: For volume: a number from 0 to 100, up, down or mute. For key: the buttons in order, from up, down,
+            of its remote), home (its home screen and apps), screensaver, brightness (its laser's power, which
+            otherwise follows what it shows: lowest under the night display, lower late at night, full by day
+            and for a film), extras (Dangbei's own apps and photo screensaver: off hides them, on brings them
+            back), or home screen (whose home screen it has: jarvis or dangbei).
+        value: For volume: a number from 0 to 100, up, down or mute. For brightness: a number from 0 to 100, up,
+            down, full, low, or auto (back to following what it shows); empty to read it. For extras: off or on.
+            For home screen: jarvis or dangbei. For key: the buttons in order, from up, down,
             left, right, ok, back, home, menu, settings, play, mute ("down down ok"). For screensaver: off (it
             stays on with no screensaver, the usual setting) or on.
 

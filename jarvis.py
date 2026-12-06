@@ -1704,12 +1704,21 @@ def main():
             if projector.answers():
                 if not projector.stay_awake(True):
                     print("(The projector didn't confirm that its screensaver is off)", flush=True)
-                if not projector.status()["picture"]:      # switched on by its remote after a dark night: they want a picture
-                    projector.picture(True)
+                # Switched on by its remote: they want the PC's picture, lit (asked for 2026-12-05). Not in night
+                # mode, which has the night display up, and not while the empty-room rule holds it dark: this also
+                # runs when the PC wakes and reaches the projector again, with nobody in the room.
+                import night_mode
+                import room_power
+                if not night_mode.is_on() and not room_power.keeps_dark():
+                    if not projector.show_pc():
+                        print("(The projector didn't confirm the PC's picture)", flush=True)
         except Exception as e:
             print(f"(The projector's screensaver could not be switched off: {e})", flush=True)
 
     import wall
+    import projector as the_projector
+    if the_projector.start_dimmer(log=lambda line: print(line, flush=True)):
+        print("Projector brightness follows what it shows.", flush=True)
     threading.Thread(target=strips_fit, daemon=True, name="strips-fit").start()
     threading.Thread(target=wall.follow_projector, args=(projector_switched_on,),
                      kwargs={"log": lambda line: print(line, flush=True), "on_switched_off": strips_fit},

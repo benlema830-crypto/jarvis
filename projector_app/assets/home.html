@@ -1,0 +1,180 @@
+<!doctype html>
+<!-- The projector's home screen (Home.java shows it). One file, nothing fetched: it has to come up with the PC off.
+     Its web view is Chrome 66 at 960 by 540: no ?? or ?. here (tests/test_projector.py), sizes in vw.
+     The remote reaches it as key('left' | 'right' | 'up' | 'down' | 'ok' | 'back'), called from Home.java. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #000; color: #e9e4e2; overflow: hidden;
+               font-family: "Helvetica Neue", Roboto, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  #page { position: absolute; left: 0; right: 0; top: 0; padding: 4.2vw 5vw 6vw; transition: transform .25s ease-out; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; height: 13.5vw; }
+  #time { font-size: 8.6vw; font-weight: 200; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+  #time small { font-size: 2.2vw; font-weight: 400; letter-spacing: .08em; margin-left: .6vw; color: #f01e14; }
+  #date { margin-top: 1vw; font-size: 1.7vw; color: #9a8f8c; letter-spacing: .04em; }
+  #mark { display: flex; align-items: center; font-size: 1.25vw; letter-spacing: .5em; color: #9a8f8c; padding-top: 1.2vw; }
+  #mark i { width: 2.6vw; height: 2.6vw; margin-right: 1.1vw; border-radius: 50%; border: .28vw solid #f01e14; position: relative; }
+  #mark i:after { content: ""; position: absolute; left: 50%; top: 50%; width: .7vw; height: .7vw; margin: -.35vw;
+                  border-radius: 50%; background: #f01e14; }
+  h2 { font-size: 1.15vw; font-weight: 500; letter-spacing: .32em; text-transform: uppercase; color: #6f6562;
+       margin: 3.4vw 0 1.3vw; }
+  .row { display: flex; }
+  .tile { position: relative; border: .14vw solid #2a2321; border-radius: .9vw; background: #0b0908;
+          transition: border-color .12s, background .12s, transform .12s; }
+  .tile.on { border-color: #f01e14; background: #1a0b09; transform: scale(1.035); }
+  .big { flex: 1; height: 12.2vw; margin-right: 1.6vw; padding: 1.7vw 1.8vw; }
+  .big:last-child { margin-right: 0; }
+  .big svg { width: 3vw; height: 3vw; stroke: #f01e14; stroke-width: 1.5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .big b { display: block; margin-top: 1.5vw; font-size: 1.9vw; font-weight: 400; }
+  .big span { display: block; margin-top: .45vw; font-size: 1.12vw; color: #8d827f; }
+  .big.on span { color: #c9bdb9; }
+  .app { width: 13.8vw; margin-right: 1.44vw; margin-bottom: 1.5vw; overflow: hidden; }
+  .app:last-child { margin-right: 0; }
+  .app div { height: 7.76vw; background: #14100f center / cover no-repeat; }
+  .app div.icon { background-size: 4.6vw 4.6vw; }
+  .app span { display: block; padding: .7vw .9vw .8vw; font-size: 1.1vw; color: #b9aeab; white-space: nowrap;
+              overflow: hidden; text-overflow: ellipsis; }
+  #none { font-size: 1.3vw; color: #6f6562; }
+</style>
+</head>
+<body>
+<div id="page">
+  <header>
+    <div><div id="time"></div><div id="date"></div></div>
+    <div id="mark"><i></i>JARVIS</div>
+  </header>
+  <div class="row" id="main">
+    <div class="tile big" data-do="pc">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>
+      <b>Computer</b><span>The PC's picture and the wall</span>
+    </div>
+    <div class="tile big" data-do="night">
+      <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      <b>Night display</b><span>The red clock, for sleeping</span>
+    </div>
+    <div class="tile big" data-do="dark">
+      <svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+      <b>Dark</b><span id="darkline">Light out. Any button brings it back</span>
+    </div>
+    <div class="tile big" data-do="settings">
+      <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+      <b>Settings</b><span>Focus, keystone, Wi-Fi, sound</span>
+    </div>
+  </div>
+  <h2>Apps</h2>
+  <div id="apps"></div>
+</div>
+<script>
+  var COLUMNS = 6;
+  var DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+                "November", "December"];
+  var bridge = window.Jarvis || {      // opened in a browser on the PC: a stand-in, so the page can be looked at
+    apps: function () {
+      return JSON.stringify([{name: "File Manager", package: "a", wide: false, picture: ""},
+                             {name: "Screencast", package: "b", wide: false, picture: ""}]);
+    },
+    launch: function () {}, pc: function () {}, page: function () {}, settings: function () {},
+    dark: function () { return false; }
+  };
+  var at = {row: 0, column: 0};
+
+  function clock() {
+    var now = new Date(), hour = now.getHours(), minute = now.getMinutes();
+    document.getElementById("time").innerHTML = (hour % 12 || 12) + ":" + (minute < 10 ? "0" : "") + minute +
+      "<small>" + (hour < 12 ? "AM" : "PM") + "</small>";
+    document.getElementById("date").textContent = DAYS[now.getDay()] + ", " + MONTHS[now.getMonth()] + " " + now.getDate();
+  }
+
+  function rows() {
+    return [].map.call(document.querySelectorAll(".row"), function (row) {
+      return [].slice.call(row.querySelectorAll(".tile"));
+    }).filter(function (row) { return row.length; });
+  }
+
+  function show() {
+    var all = rows();
+    at.row = Math.max(0, Math.min(at.row, all.length - 1));
+    at.column = Math.max(0, Math.min(at.column, all[at.row].length - 1));
+    [].forEach.call(document.querySelectorAll(".tile.on"), function (tile) { tile.classList.remove("on"); });
+    var tile = all[at.row][at.column];
+    tile.classList.add("on");
+    // Keep the chosen tile on the screen: the page slides up under the clock when the apps run past the bottom.
+    var page = document.getElementById("page"), view = window.innerHeight;
+    var bottom = tile.offsetTop + tile.offsetHeight + view * .08;
+    page.style.transform = "translateY(" + (at.row === 0 ? 0 : -Math.max(0, bottom - view)) + "px)";
+  }
+
+  function middle(tile) { return tile.offsetLeft + tile.offsetWidth / 2; }
+
+  function act(what, tile) {
+    if (what === "pc") bridge.pc();
+    else if (what === "night") bridge.page("night");
+    else if (what === "settings") bridge.settings();
+    else if (what === "dark") {
+      document.getElementById("darkline").textContent = bridge.dark() ? "Light out. Any button brings it back"
+                                                                      : "The light didn't take it";
+    } else if (tile.getAttribute("data-app")) bridge.launch(tile.getAttribute("data-app"));
+  }
+
+  function key(name) {
+    var all = rows(), row = all[at.row];
+    if (name === "left") at.column = Math.max(0, at.column - 1);
+    else if (name === "right") at.column = Math.min(row.length - 1, at.column + 1);
+    else if (name === "up" || name === "down") {
+      var next = at.row + (name === "down" ? 1 : -1);
+      if (next >= 0 && next < all.length) {
+        var from = middle(row[at.column]), best = 0;
+        all[next].forEach(function (tile, index) {
+          if (Math.abs(middle(tile) - from) < Math.abs(middle(all[next][best]) - from)) best = index;
+        });
+        at.row = next;
+        at.column = best;
+      }
+    } else if (name === "back") at = {row: 0, column: 0};
+    else if (name === "ok") act(row[at.column].getAttribute("data-do"), row[at.column]);
+    show();
+  }
+
+  function refresh() {
+    var apps = [];
+    try { apps = JSON.parse(bridge.apps()); } catch (error) { console.log("no app list: " + error); }
+    apps.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+    var holder = document.getElementById("apps");
+    holder.innerHTML = apps.length ? "" : '<div id="none">No apps are installed on the projector.</div>';
+    var row = null;
+    apps.forEach(function (app, index) {
+      if (index % COLUMNS === 0) {
+        row = document.createElement("div");
+        row.className = "row";
+        holder.appendChild(row);
+      }
+      var tile = document.createElement("div"), picture = document.createElement("div"), label = document.createElement("span");
+      tile.className = "tile app";
+      tile.setAttribute("data-app", app.package);
+      if (app.picture) picture.style.backgroundImage = "url(" + app.picture + ")";
+      if (!app.wide) picture.className = "icon";
+      label.textContent = app.name;
+      tile.appendChild(picture);
+      tile.appendChild(label);
+      row.appendChild(tile);
+    });
+    show();
+  }
+
+  function home() { at = {row: 0, column: 0}; show(); }
+
+  document.addEventListener("keydown", function (event) {      // a keyboard, when looked at on the PC
+    var name = {37: "left", 38: "up", 39: "right", 40: "down", 13: "ok", 27: "back"}[event.keyCode];
+    if (name && !window.Jarvis) key(name);
+  });
+  clock();
+  setInterval(clock, 5000);
+  refresh();
+</script>
+</body>
+</html>

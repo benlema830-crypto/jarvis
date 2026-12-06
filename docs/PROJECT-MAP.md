@@ -738,7 +738,18 @@ What was added the same evening (the owner: "do everything"), each tried on the 
   every 15 seconds (`sensor.jarvis_texts_waiting`, a scrape entry on getWebhookInfo; it does not take the
   messages) and automation `jarvis_text_wakes_pc` sends the wake packets when one waits. On waking, Jarvis's
   Telegram bridge asks again at once (`Bridge.kick`) and answers it. All built by
-  `scripts/bedroom_room_power.py --apply`. The bot token is in that Home Assistant entry.
+  `scripts/bedroom_room_power.py --apply`. The bot token is in that Home Assistant entry. Tried for real
+  2026-12-05 (create `data/room-power-try` to repeat it): asleep, a text woke the PC in 8 seconds and Jarvis
+  answered it. Home Assistant is asked at `HA_FALLBACK_URL` (its Tailscale address) for two minutes at a time
+  when it doesn't answer at `HA_URL`, which happens for minutes after a wake.
+- The projector made the owner's own (projector.py, 2026-12-05, no root on it): its home screen is Jarvis's
+  (`Home.java` + `projector_app/assets/home.html` in Jarvis's app: clock, Computer, Night display, Dark,
+  Settings, the apps; `projector.home_screen(False)` gives Dangbei's back); Dangbei's extras are switched off,
+  not removed (`projector.extras`, the list is `EXTRAS`); its laser's power follows what it shows
+  (`projector.Dimmer`: lowest under the night display, 60% from 22:00 to 7:00, full by day and for a film; a
+  power asked for by voice holds until what it shows changes; off switch: preferences
+  `projector_auto_brightness` false); switched on with its remote it goes to the PC's picture (jarvis.py,
+  `projector_switched_on`), except in night mode and while the empty-room rule holds it dark.
 - Presence: whereabouts.py takes the second presence sensor (the FP300) and the camera's person detection as
   second opinions: either seeing someone means in the room and able to hear. When the main sensor is offline the
   FP300's "clear" stands in for it; the camera's never does, because it misses a person lying down or sitting

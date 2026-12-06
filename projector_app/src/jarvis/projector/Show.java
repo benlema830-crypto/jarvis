@@ -20,6 +20,7 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -30,6 +31,9 @@ import java.util.Map;
  * (/sdcard/Android/data/jarvis.projector/files, see projector.py) and the app serves them to its own web view
  * as https://jarvis.projector/<name>, so a page is written once for the PC's browser and works here unchanged:
  * "/night" finds night.html, "/night-data" finds night-data.json. Nothing here needs the PC to be awake.
+ *
+ * A page Jarvis has not left there is looked for inside the app itself (projector_app/assets), which is where the
+ * home screen lives (Home.java): it has to be there after a factory-fresh start with the PC off.
  *
  * Which page: the "page" extra of the intent that starts it ("night" when there is none, as from the remote).
  * What a page logs shows in the projector's log under "JarvisPage".
@@ -61,6 +65,7 @@ public class Show extends Activity {
             }
         });
         setContentView(web);
+        ready();
         open(getIntent());
     }
 
@@ -83,6 +88,9 @@ public class Show extends Activity {
     @Override protected void onResume() { super.onResume(); web.onResume(); }
     @Override protected void onPause() { web.onPause(); super.onPause(); }
     @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+
+    /** Before the first page loads: what a screen built on this one adds to the web view. */
+    void ready() { }
 
     void open(Intent intent) {
         String page = intent.getStringExtra("page");
@@ -107,6 +115,18 @@ public class Show extends Activity {
             }
         } catch (IOException | NullPointerException error) {
             Log.w("JarvisPage", "could not read " + path + ": " + error);
+        }
+        if (name.matches("[\\w.-]+")) {
+            for (String ending : ENDINGS) {
+                try {
+                    InputStream inside = getAssets().open(name + ending);
+                    String kind = kind(name + ending);
+                    return new WebResourceResponse(kind, kind.startsWith("image/") ? null : "utf-8", 200, "OK",
+                            headers, inside);
+                } catch (IOException missing) {
+                    // not that one
+                }
+            }
         }
         return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", headers,
                 new ByteArrayInputStream(new byte[0]));
