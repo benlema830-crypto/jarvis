@@ -719,6 +719,26 @@ What was added the same evening (the owner: "do everything"), each tried on the 
     lights (15 FP300 + 1 + 3). Not built: letting the camera overrule the FP300 to speed that up, because a
     wrong "nobody" would switch the lights off on him in bed, which is the complaint this fixes. A door
     contact sensor would settle it properly.
+  - 2026-12-05: the FP300 was found stuck on "occupied" since 2026-12-02 16:32 (three days, through whole days
+    with the room empty; its light and temperature readings kept arriving). The combined sensor therefore never
+    went off: no lights or fan off for an empty room, no welcome-back greeting, no "out of the room" texts.
+    Since then an unbroken "occupied" from it older than 14 hours is not believed: `room_sense.stuck` in Jarvis
+    (room_sense, whereabouts, room_power) and the same rule in the combined sensor's template (re-run of
+    `scripts/bedroom_room_sense.py --apply`). The sensor itself is not repaired: its presence reports stop under
+    ZHA and the fix is awaited upstream.
+- The PC follows the room (room_power.py, 2026-12-05): nobody for an hour and a half (door-side sensor, the
+  camera's person detection, keyboard and mouse, the FP300 while it still changes) and night mode off: one look
+  with the camera; nobody: the projector goes dark (picture and light, not standby), Home Assistant's
+  `input_boolean.pc_wake_on_entry` goes on and the PC sleeps. Running work and movie night hold it off. Home
+  Assistant (automation `bedroom_pc_wake_on_entry`) wakes the PC when the door-side sensor or the camera sees
+  someone with that switch on, night and nap mode off and the phone home; Jarvis then switches the screens on and
+  lights the projector on the PC's picture. While night mode is off Jarvis tells Windows the system is needed, or
+  a PC woken over the network would sleep again after two minutes. Off switch: preferences `room_power` false.
+- A text wakes the PC (2026-12-05): Home Assistant reads Telegram's count of messages waiting for Jarvis's bot
+  every 15 seconds (`sensor.jarvis_texts_waiting`, a scrape entry on getWebhookInfo; it does not take the
+  messages) and automation `jarvis_text_wakes_pc` sends the wake packets when one waits. On waking, Jarvis's
+  Telegram bridge asks again at once (`Bridge.kick`) and answers it. All built by
+  `scripts/bedroom_room_power.py --apply`. The bot token is in that Home Assistant entry.
 - Presence: whereabouts.py takes the second presence sensor (the FP300) and the camera's person detection as
   second opinions: either seeing someone means in the room and able to hear. When the main sensor is offline the
   FP300's "clear" stands in for it; the camera's never does, because it misses a person lying down or sitting

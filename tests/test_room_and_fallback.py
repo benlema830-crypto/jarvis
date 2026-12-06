@@ -75,6 +75,8 @@ class WhereaboutsTest(unittest.TestCase):
         with house(sensor="off", sensor_minutes=45, camera="on"):
             self.assertTrue(whereabouts.can_hear(NOW))
             self.assertIn("room camera sees someone", whereabouts.describe(NOW))
+        # a second sensor stuck on "occupied" for most of a day is not believed (2026-12-02 to 12-05: three days)
+        self.assertTrue(self.out(idle=2400, sensor="off", sensor_minutes=20 * 60, second="on"))
         # the main sensor offline: the second one's "clear" stands in, the camera's never does
         self.assertTrue(self.out(idle=2400, sensor="unavailable", second="off", sensor_minutes=31))
         self.assertFalse(self.out(idle=2400, sensor="unavailable", second="off", sensor_minutes=29))

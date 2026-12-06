@@ -105,6 +105,9 @@ class Bridge:
         self.error = ""
         self.ignored = 0
         self.token = ""
+        self.offset = None       # the next update to ask Telegram for
+        self.turn = 0            # which polling thread is the live one (kick starts a new one)
+        self._handling = threading.Lock()
 
     def status(self):
         try:
@@ -125,27 +128,45 @@ class Bridge:
         if not self.token or chat_id() is None:
             return False
         self.running = True
-        threading.Thread(target=self._loop, daemon=True, name="telegram").start()
+        threading.Thread(target=self._loop, args=(self.turn,), daemon=True, name="telegram").start()
         return True
 
-    def _loop(self):
-        offset, backoff = None, 2
-        while self.running:
+    def kick(self):
+        """Ask Telegram again right now. After the PC wakes from sleep the request that was waiting when it
+        went down can hang for most of a minute before it gives up, and the text that woke the PC (Home
+        Assistant sends the wake packets when a message is waiting) would sit unanswered that long. A fresh
+        thread takes over; the old one stops as soon as its request returns and handles nothing."""
+        if not self.running:
+            return False
+        self.turn += 1
+        threading.Thread(target=self._loop, args=(self.turn,), daemon=True, name="telegram").start()
+        return True
+
+    def _loop(self, turn=0):
+        backoff = 2
+        while self.running and turn == self.turn:
             try:
-                updates = self._updates(offset)
+                updates = self._updates(self.offset)
+                if turn != self.turn:
+                    return           # a newer thread has taken over; it will be given these same messages
                 self.error, backoff = "", 2
-                for update in updates:
-                    offset = update["update_id"] + 1
-                    try:
-                        self._handle(update.get("message") or {})
-                    except Exception as error:  # one bad message must not stop the bridge
-                        self.error = f"Message handling failed: {type(error).__name__}"
+                with self._handling:
+                    for update in updates:
+                        if self.offset is not None and update["update_id"] < self.offset:
+                            continue         # the thread before this one already handled it
+                        self.offset = update["update_id"] + 1
+                        try:
+                            self._handle(update.get("message") or {})
+                        except Exception as error:  # one bad message must not stop the bridge
+                            self.error = f"Message handling failed: {type(error).__name__}"
             except requests.RequestException:
                 self.error = "Can't reach Telegram; retrying."
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 60)
             except Exception as error:  # anything unexpected: report, back off, keep polling
                 self.error = str(error)[:200] or type(error).__name__
+                if turn != self.turn:
+                    return           # "Conflict" here is the newer thread's request ending this one
                 if "Unauthorized" in self.error or "Conflict" in self.error:
                     time.sleep(30)  # revoked token, or another program polling the same bot
                 time.sleep(backoff)

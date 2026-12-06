@@ -77,11 +77,13 @@ def out_of_room(idle_seconds=None, now=None) -> bool:
         return True  # away from home, whatever the PC says: they may be using it by remote desktop
     if idle is not None and idle < OUT_SECONDS:
         return False  # at the desk within the half hour
-    if _seen_by_another():
+    if _seen_by_another(now):
         return False
     sensor = _read(presence_greeting.SENSOR)
     if _value(sensor) is None:
         sensor = _read(SECOND_SENSOR)  # the main sensor is offline: the second one stands in
+        if _stuck(sensor, now=now):
+            sensor = None
     occupied = _value(sensor)
     if occupied is None:
         return True  # the house can't say, and the PC has sat untouched: a text is the safer miss
@@ -91,9 +93,16 @@ def out_of_room(idle_seconds=None, now=None) -> bool:
     return clear_for is None or clear_for >= OUT_SECONDS
 
 
-def _seen_by_another() -> bool:
+def _seen_by_another(now=None) -> bool:
     """The second presence sensor or the room camera sees someone in the room right now."""
-    return any(_value(_read(entity)) == 'on' for entity in (SECOND_SENSOR, CAMERA_PERSON))
+    return any(_value(_read(entity)) == 'on' and not _stuck(_read(entity), entity, now)
+               for entity in (SECOND_SENSOR, CAMERA_PERSON))
+
+
+def _stuck(state, entity=SECOND_SENSOR, now=None):
+    """The second sensor has read "occupied" without a break for longer than is believable (room_sense.stuck)."""
+    import room_sense
+    return room_sense.stuck(entity, state, now)
 
 
 def can_hear(now=None) -> bool:
@@ -104,7 +113,7 @@ def can_hear(now=None) -> bool:
         return False
     if _value(_read(presence_greeting.PERSON)) not in (None, 'home'):
         return False
-    return _value(_read(presence_greeting.SENSOR)) == 'on' or _seen_by_another()
+    return _value(_read(presence_greeting.SENSOR)) == 'on' or _seen_by_another(now)
 
 
 def describe(now=None) -> str:
@@ -117,7 +126,7 @@ def describe(now=None) -> str:
     if _value(sensor) and since is not None:
         seen += f" for {int(since // 60)} minutes"
     others = {SECOND_SENSOR: "second sensor", CAMERA_PERSON: "room camera"}
-    seeing = [name for entity, name in others.items() if _value(_read(entity)) == 'on']
+    seeing = [name for entity, name in others.items() if _value(_read(entity)) == 'on' and not _stuck(_read(entity), entity, now)]
     seen += f"; {' and '.join(seeing)} see{'s' if len(seeing) == 1 else ''} someone" if seeing else ""
     facts = (f"phone {_value(phone) or 'not readable'}; bedroom sensor {seen}; "
              f"PC last used {'unknown' if idle is None else f'{int(idle // 60)} minutes ago'}")

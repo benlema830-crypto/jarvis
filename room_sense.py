@@ -30,8 +30,25 @@ VOUCH_SECONDS = 10 * 60
 NOBODY_SECONDS = 10 * 60    # after "nobody", no second look in the same quiet spell before this
 RETRY_SECONDS = 3 * 60      # the camera couldn't say (privacy mode, no answer)
 POLL_SECONDS = 5
+STUCK_SECONDS = 14 * 3600   # the second sensor "occupied" this long without one break is not believed
 LOG = Path(__file__).resolve().parent / 'data' / 'room-sense.jsonl'
 KEEP_LINES = 2000
+
+
+def stuck(entity, state, now=None):
+    """The second sensor (the FP300, by the bed) sat on "occupied" from 2026-12-02 16:32 for more than three
+    days, through whole days with the room empty, while its light and temperature readings kept arriving: its
+    presence reports stop under ZHA (others report the same; the fix is awaited upstream). Everything that
+    asked "is anyone there" answered yes for those days. So an unbroken "occupied" from it, longer than
+    anyone lies in bed, is not believed. Home Assistant's combined sensor has the same rule
+    (scripts/bedroom_room_sense.py)."""
+    if entity != SECOND or (state or {}).get('state') != 'on':
+        return False
+    try:
+        since = datetime.datetime.fromisoformat(state['last_changed']).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (now or time.time()) - since > STUCK_SECONDS
 
 
 def _note(now, sensors, seen):
@@ -119,6 +136,12 @@ def describe():
              CAMERA: "the camera's person detection"}
     seeing = [name for entity, name in names.items() if value(entity) == 'on']
     try:
+        if stuck(SECOND, home_assistant._api('GET', f'/api/states/{SECOND}')):
+            seeing.remove(names[SECOND])
+            names[SECOND] += " (stuck on 'occupied' for over 14 hours, so not counted)"
+    except Exception:
+        pass
+    try:
         until = datetime.datetime.fromisoformat(value(VOUCH)).timestamp()
     except (TypeError, ValueError):
         until = 0
@@ -141,7 +164,10 @@ def start():
         home_assistant._config()
     except home_assistant.HomeError:
         return False
-    watcher = Watcher(lambda entity: home_assistant._api('GET', f'/api/states/{entity}'), room_camera.anyone, _vouch)
+    def read(entity):
+        state = home_assistant._api('GET', f'/api/states/{entity}')
+        return {**state, 'state': 'off'} if stuck(entity, state) else state
+    watcher = Watcher(read, room_camera.anyone, _vouch)
 
     def loop():
         while True:

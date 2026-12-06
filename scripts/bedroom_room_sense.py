@@ -31,7 +31,11 @@ CAMERA = 'binary_sensor.e1_pro_person'
 VOUCH = 'input_datetime.bedroom_vouched_until'
 ROOM = 'binary_sensor.bedroom_occupied'
 VOUCHED = f"as_timestamp(states('{VOUCH}'), 0) > as_timestamp(now())"
-STATE = ("{{ is_state('" + OLD + "', 'on') or is_state('" + SECOND + "', 'on') or is_state('" + CAMERA + "', 'on') "
+# The FP300 counts only while its "occupied" is younger than 14 hours: from 2026-12-02 16:32 it sat on "occupied"
+# for more than three days (its presence reports stop under ZHA), and the room never emptied for the lights, the
+# fan or Jarvis's greeting. Same rule as room_sense.stuck.
+FRESH = "(is_state('" + SECOND + "', 'on') and now() - states." + SECOND + ".last_changed < timedelta(hours=14))"
+STATE = ("{{ is_state('" + OLD + "', 'on') or " + FRESH + " or is_state('" + CAMERA + "', 'on') "
          "or " + VOUCHED + " }}")
 AVAILABLE = ("{{ states('" + OLD + "') in ['on', 'off'] or states('" + SECOND + "') in ['on', 'off'] or "
              + VOUCHED + " }}")
@@ -125,6 +129,31 @@ def _create_room(ha):
         raise RuntimeError(f'Home Assistant refused the combined sensor: {done}')
 
 
+def _update_room(ha):
+    """The combined sensor exists: give it the template above (its edit form, as in Settings > Helpers)."""
+    import aiohttp
+    url, token = ha._config()
+
+    async def entry():
+        async with aiohttp.ClientSession(trust_env=False, timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async with session.ws_connect(url.replace('http', 'ws', 1) + '/api/websocket') as socket:
+                await socket.receive_json()
+                await socket.send_json({'type': 'auth', 'access_token': token})
+                await socket.receive_json()
+                await socket.send_json({'id': 1, 'type': 'config_entries/get', 'domain': 'template'})
+                return [e['entry_id'] for e in (await socket.receive_json())['result'] if e['title'] == HELPER['name']]
+    found = asyncio.run(entry())
+    if len(found) != 1:
+        raise RuntimeError(f'Expected one template helper named {HELPER["name"]}, found {len(found)}.')
+    flow = ha._api('POST', '/api/config/config_entries/options/flow', {'handler': found[0]})
+    was = next((f.get('description') or {}).get('suggested_value') for f in flow['data_schema'] if f.get('name') == 'state')
+    done = ha._api('POST', f"/api/config/config_entries/options/flow/{flow['flow_id']}",
+                   {key: value for key, value in HELPER.items() if key != 'name'})
+    if done.get('type') != 'create_entry':
+        raise RuntimeError(f'Home Assistant refused the new template: {done}')
+    return was
+
+
 def _exists(ha, entity):
     try:
         return isinstance(ha._api('GET', f'/api/states/{entity}'), dict)
@@ -161,6 +190,9 @@ def main():
         _create_vouch(ha)
     if ROOM in missing:
         _create_room(ha)
+    else:
+        was = _update_room(ha)
+        (folder / 'bedroom_occupied-template-before.txt').write_text(str(was), encoding='utf-8')
     for entity in (VOUCH, ROOM):
         if not _exists(ha, entity):
             raise RuntimeError(f'{entity} was not created; the automations were left as they were.')

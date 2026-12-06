@@ -751,6 +751,11 @@ def self_check(focus: str = "") -> str:
     except Exception as e:
         background.append(f"Where the owner is: unknown ({e})")
     try:
+        import room_power
+        background.append("Empty room: " + room_power.describe())
+    except Exception as e:
+        background.append(f"Empty room: unknown ({e})")
+    try:
         background.append("Terminal task: " + (SESSIONS.status(TASK_SESSION) if SESSIONS.is_running(TASK_SESSION)
                                                else "none running"))
     except Exception as e:

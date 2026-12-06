@@ -1396,6 +1396,9 @@ def start_bridges(ears):
     import room_sense
     if room_sense.start():  # both presence sensors lost someone lying still: the camera looks and vouches
         print("Room sense on.", flush=True)
+    import room_power
+    if room_power.start():  # nobody for an hour and a half: the PC sleeps, the projector goes dark; a walk-in wakes both
+        print("Room power on.", flush=True)
     import room_inventory
     if room_inventory.start():  # each time the room goes empty: a look round, and the list of what is where
         print("Room inventory on.", flush=True)
