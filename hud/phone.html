@@ -55,7 +55,22 @@ button.primary{background:var(--accent);color:var(--accent-ink);border-color:var
 .note b{color:var(--ink)}.note button{float:right;min-height:28px;padding:0 10px;margin:-4px -6px 0 8px;font-size:13px}
 #board{display:flex;align-items:center;gap:10px;min-height:44px;margin:12px 16px 0;padding:10px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);color:var(--ink);text-decoration:none;font-size:15px}
 #board .go{margin-left:auto;color:var(--muted);font-size:14px;white-space:nowrap}
-#room{display:flex;align-items:center;gap:10px;width:calc(100% - 32px);margin:12px 16px 0;padding:10px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);font-size:15px;text-align:left}
+#remote{display:flex;align-items:center;gap:10px;width:calc(100% - 32px);margin:12px 16px 0;padding:10px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);font-size:15px;text-align:left}
+#remote .go{margin-left:auto;color:var(--muted);font-size:14px;white-space:nowrap}
+#remotePanel{margin:8px 16px 0;padding:12px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);display:flex;flex-direction:column;gap:12px;max-height:68vh;overflow-y:auto}
+#remotePanel small{display:block;font:600 11px/1.3 var(--mono);letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
+#remotePanel small.live{color:var(--accent)}
+#remoteList{display:flex;flex-direction:column;gap:14px}
+.rmTitle{display:flex;align-items:baseline;gap:10px;margin:3px 0 8px}
+.rmTitle b{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rmTitle span{color:var(--muted);font:13px var(--mono);white-space:nowrap}
+.rmRow{display:flex;gap:8px;flex-wrap:wrap}
+.rmRow button{flex:1;min-width:0;padding:0 8px;border-radius:12px;font-size:15px;white-space:nowrap}
+.rmRow button.main{flex:2.2;min-height:52px;font-size:17px}
+#remotePanel button:disabled{opacity:.5}
+#remoteNote{margin:0;color:var(--ink);font-size:14px}
+#remoteNote:empty{display:none}
+#room{display:flex;align-items:center;gap:10px;width:calc(100% - 32px);margin:8px 16px 0;padding:10px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);font-size:15px;text-align:left}
 #room .go{margin-left:auto;color:var(--muted);font-size:14px;white-space:nowrap}
 #roomPanel{margin:8px 16px 0;padding:12px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);display:flex;flex-direction:column;gap:10px;align-items:center}
 #wall{display:flex;align-items:center;gap:10px;width:calc(100% - 32px);margin:8px 16px 0;padding:10px 14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--panel);font-size:15px;text-align:left}
@@ -78,6 +93,16 @@ button.primary{background:var(--accent);color:var(--accent-ink);border-color:var
  <button id="handsfree" type="button" hidden aria-pressed="false">Hands-free</button>
  <label><input type="checkbox" id="speak"> Jarvis voice</label></header>
 <a id="board" href="/board" hidden><span class="dot" id="boardDot"></span><span id="boardText"></span><span class="go">Agent board ›</span></a>
+<button id="remote" type="button" hidden aria-expanded="false"><span>Remote</span><span class="go" id="remoteGo">Open ›</span></button>
+<section id="remotePanel" hidden>
+ <p id="remoteNote" aria-live="polite">Looking…</p>
+ <div id="remoteList"></div>
+ <div id="remoteSound" hidden><small id="remoteSoundName"></small>
+  <div class="rmRow"><button type="button" data-press='{"action":"volume","value":"down"}' aria-label="Volume down">Vol −</button><button type="button" id="remoteMute" data-press='{"action":"mute"}'>Mute</button><button type="button" data-press='{"action":"volume","value":"up"}' aria-label="Volume up">Vol +</button></div></div>
+ <div><small>Projector</small>
+  <div class="rmRow"><button type="button" data-press='{"action":"projector","value":"off"}'>Picture off</button><button type="button" data-press='{"action":"projector","value":"on"}'>Picture on</button></div>
+  <div class="rmRow" style="margin-top:8px"><button type="button" data-press='{"action":"projector","value":"pc"}'>Show the PC</button><button type="button" data-press='{"action":"projector","value":"play"}'>Play/pause its app</button></div></div>
+</section>
 <button id="room" type="button" hidden aria-expanded="false"><span>Room camera</span><span class="go" id="roomGo">Look ›</span></button>
 <section id="roomPanel" hidden>
  <img id="roomPic" alt="The room, from the camera on the bookcase" hidden>
@@ -124,7 +149,7 @@ let key = store.get('jarvis-key');
 $('speak').checked = store.get('jarvis-speak') === '1';
 $('speak').onchange = () => store.set('jarvis-speak', $('speak').checked ? '1' : '0');
 
-function show(){ $('setup').hidden = !!key; $('form').hidden = !key; $('log').hidden = !key; $('room').hidden = !key; $('wall').hidden = !key; }
+function show(){ $('setup').hidden = !!key; $('form').hidden = !key; $('log').hidden = !key; $('room').hidden = !key; $('wall').hidden = !key; $('remote').hidden = !key; if (!key) $('remotePanel').hidden = true; }
 // The conversation stays on this phone (the last 60 messages), so the app opens where you left it.
 let history_ = []; try { history_ = JSON.parse(store.get('jarvis-chat') || '[]'); } catch {}
 function draw(cls, text){ const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; $('log').append(d); d.scrollIntoView({block:'end'}); }
@@ -214,6 +239,72 @@ async function agents(){
   } catch {}
 }
 setInterval(agents, 10000); document.addEventListener('visibilitychange', agents);
+
+// The remote: what is playing on the PC, and so on the projector, with play and pause for each player by name, the
+// PC's volume and the projector's picture. Read again every few seconds while it is open; it opens with the app
+// when it was left open.
+const remote = {open: false, run: 0, busy: false};
+const clock = s => { s = Math.floor(s); const m = Math.floor(s / 60) % 60, t = String(s % 60).padStart(2, '0'); return s >= 3600 ? `${Math.floor(s / 3600)}:${String(m).padStart(2, '0')}:${t}` : `${m}:${t}`; };
+function remoteButton(text, press, cls, label){
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.dataset.press = JSON.stringify(press);
+  if (cls) b.className = cls; if (label) b.setAttribute('aria-label', label); b.disabled = remote.busy; return b;
+}
+function remoteDraw(data){
+  const list = $('remoteList'); list.textContent = '';
+  for (const item of data.playing || []) {
+    const card = document.createElement('div'), app = document.createElement('small'), line = document.createElement('div'),
+      title = document.createElement('b'), row = document.createElement('div'), on = item.state === 'playing';
+    app.textContent = item.app + ' · ' + item.state; if (on) app.className = 'live';
+    title.textContent = [item.title || item.app, item.artist !== item.title && item.artist].filter(Boolean).join(' · ');
+    line.className = 'rmTitle'; line.append(title);
+    if (item.length) { const at = document.createElement('span'); at.textContent = clock(item.position) + ' / ' + clock(item.length); line.append(at); }
+    row.className = 'rmRow';
+    if (item.previous) row.append(remoteButton('⏮', {action: 'previous', id: item.id}, '', 'Previous'));
+    if (item.length) row.append(remoteButton('−10s', {action: 'skip', id: item.id, value: -10}, '', 'Back 10 seconds'));
+    row.append(remoteButton(on ? 'Pause' : 'Play', {action: on ? 'pause' : 'play', id: item.id}, 'main' + (on ? ' primary' : '')));
+    if (item.length) row.append(remoteButton('+30s', {action: 'skip', id: item.id, value: 30}, '', 'Forward 30 seconds'));
+    if (item.next) row.append(remoteButton('⏭', {action: 'next', id: item.id}, '', 'Next'));
+    card.append(app, line, row); list.append(card);
+  }
+  if (!list.children.length) { const none = document.createElement('small'); none.textContent = 'Nothing is playing on the PC'; list.append(none); }
+  $('remoteSound').hidden = !data.sound;
+  if (data.sound) {
+    $('remoteSoundName').textContent = `${data.sound.name} · ${data.sound.muted ? 'muted' : data.sound.volume + '%'}`;
+    $('remoteMute').textContent = data.sound.muted ? 'Unmute' : 'Mute';
+  }
+}
+// A look (no press) or one press. Both answer with what is playing now.
+async function remoteCall(press){
+  try {
+    const r = await fetch('/remote', press ? {method:'POST', body: JSON.stringify(press), headers:{'Content-Type':'application/json', 'Authorization':'Bearer ' + key}}
+      : {headers:{'Authorization':'Bearer ' + key}});
+    if (!r.ok) { $('remoteNote').textContent = r.status === 404 ? 'Restart Jarvis on the PC to get the remote here.' : r.status === 401 ? 'That key was refused.' : 'Jarvis could not do that.'; return; }
+    const data = await r.json();
+    remoteDraw(data);
+    if (press) $('remoteNote').textContent = (data.said || '').replace(/^(Confirmed|NOT DONE|NOT CONFIRMED): /, (all, word) => word === 'Confirmed' ? '' : word === 'NOT DONE' ? 'Not done: ' : 'Not confirmed: ').replace(/^./, c => c.toUpperCase());
+    else if ($('remoteNote').textContent === 'Looking…' || $('remoteNote').textContent.startsWith("Can't reach")) $('remoteNote').textContent = '';
+  } catch { $('remoteNote').textContent = "Can't reach Jarvis right now. Is the PC awake?"; }
+}
+async function remoteLook(run){
+  if (run !== remote.run || !remote.open || document.hidden) return;
+  if (!remote.busy) await remoteCall();
+  setTimeout(() => remoteLook(run), 3000);
+}
+async function remotePress(press){
+  if (remote.busy) return;
+  remote.busy = true; for (const b of $('remotePanel').querySelectorAll('button')) b.disabled = true;
+  $('remoteNote').textContent = press.action === 'projector' ? 'Asking the projector…' : '';
+  await remoteCall(press);
+  remote.busy = false; for (const b of $('remotePanel').querySelectorAll('button')) b.disabled = false;
+}
+$('remotePanel').onclick = e => { const b = e.target.closest('button[data-press]'); if (b) remotePress(JSON.parse(b.dataset.press)); };
+function remoteOpen(open){
+  remote.open = open; $('remotePanel').hidden = !open; $('remoteGo').textContent = open ? 'Close' : 'Open ›';
+  $('remote').setAttribute('aria-expanded', open); store.set('jarvis-remote', open ? '1' : '0');
+  if (open) remoteLook(++remote.run); else remote.run++;
+}
+$('remote').onclick = () => remoteOpen(!remote.open);
+document.addEventListener('visibilitychange', () => { if (remote.open && !document.hidden) remoteLook(++remote.run); });
 
 // Send to the wall: a photo from the phone, or a link, goes up on the projector.
 $('wall').onclick = () => {
@@ -305,7 +396,7 @@ if (Rec) {
     rec.start();
   };
 }
-show(); if (key) { ping(); pending(); inbox(); agents(); subscribe(false); }
+show(); if (key) { ping(); pending(); inbox(); agents(); subscribe(false); if (store.get('jarvis-remote') === '1') remoteOpen(true); }
 </script>
 <script>
 /* Hands-free: with the app open on screen, say "Friday, …" and she answers out loud, then listens for a follow-up.

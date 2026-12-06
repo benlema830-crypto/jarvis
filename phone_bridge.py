@@ -33,6 +33,10 @@ page the laptop shows (hud/board.html), marked so it sends the phone key itself.
 /events, needs the key and is passed read-only to Jarvis's own page server in this process (hud.py). Nothing on
 the board starts, stops or changes anything.
 
+The remote (the owner asked for one for what plays on the projector, 2026-12-06; remote.py): GET /remote -> what is
+playing on this PC and the volume; POST /remote {"action", "id", "value"} -> the same after one press (pause, play,
+skip, next, previous, volume, mute, or "projector" with on, off, pc or play), with what happened in "said".
+
 The glasses (the owner's Rokid AI glasses, 2026-12-02; glasses.py and docs/GLASSES.md): the app on the glasses
 reaches this bridge through the Hi Rokid app on the phone, so over the same Tailscale address. It has a key of its
 own (scripts/setup_glasses.py) that opens only these routes, because the key is packed into the app and passes
@@ -454,6 +458,18 @@ class Bridge:
         made = self.voices.get(key)
         return made.ogg() if made else None
 
+    @staticmethod
+    def remote_press(action: str, target: str, value) -> str:
+        """One press on the app's remote, in words. "projector" goes to the projector itself: its picture on or
+        off, the PC's picture back in front, or play/pause for an app of its own."""
+        if action == "projector":
+            import projector
+            if value not in ("on", "off", "pc", "play"):
+                return "NOT DONE: the projector takes on, off, pc or play here."
+            return projector.control("key", "play") if value == "play" else projector.control(value)
+        import remote
+        return remote.press(action, target, value)
+
     def listen(self, audio: bytes, followup: bool) -> dict:
         """One hands-free clip. Returns {"ignored"}, {"awake"} (just the name: listen for the request next) or
         {"heard", "reply", "wav"}."""
@@ -545,9 +561,12 @@ def make_handler(bridge: Bridge):
                 if not sound:
                     return self.reply(404, {"error": "no voice for that"})
                 return self.reply(200, sound, "audio/ogg")
-            if route in ("/pending", "/inbox", "/push/key"):
+            if route in ("/pending", "/inbox", "/push/key", "/remote"):
                 if not bridge.allowed(self.headers):
                     return self.reply(401, {"error": "key refused"})
+                if route == "/remote":
+                    import remote
+                    return self.reply(200, remote.state())
                 if route == "/inbox":
                     try:
                         after = int(self.path.partition("after=")[2].split("&")[0] or 0)
@@ -625,7 +644,7 @@ def make_handler(bridge: Bridge):
             route = self.path.split("?")[0]
             self._body_read = False
             if route not in ("/ask", "/voice", "/car", "/answer", "/listen", "/push/subscribe", "/push/unsubscribe",
-                             "/glasses", "/glasses/photo", "/wall"):
+                             "/glasses", "/glasses/photo", "/wall", "/remote"):
                 return self.refuse(404, "Wrong address. It should end in slash ask, or slash voice.")
             worn = route.startswith("/glasses")
             if not bridge.allowed(self.headers, glasses=worn):
@@ -647,6 +666,24 @@ def make_handler(bridge: Bridge):
                     return self.refuse(400, str(error) if isinstance(error, ValueError) else "The wall couldn't take that.")
                 print("(Phone sent something to the wall)", flush=True)
                 return self.reply(200, {"reply": said})
+            if route == "/remote":    # one press on the app's remote
+                import remote
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    if not 0 < size <= 500:
+                        raise ValueError
+                    body = self.rfile.read(size)
+                    self._body_read = True
+                    sent = json.loads(body)
+                    action, target, value = str(sent.get("action", "")), str(sent.get("id", "")), sent.get("value")
+                except (ValueError, AttributeError):
+                    return self.refuse(400, "Jarvis couldn't read that press.")
+                try:
+                    said = bridge.remote_press(action, target, value)
+                except Exception as error:
+                    print(f"(Phone remote: {action} failed: {error!r})", flush=True)
+                    said = "NOT DONE: the PC couldn't do that just now."
+                return self.reply(200, {"said": said, "ok": not said.startswith("NOT"), **remote.state()})
             if route == "/glasses/photo":
                 import glasses
                 try:
