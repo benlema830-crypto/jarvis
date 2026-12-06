@@ -47,7 +47,7 @@ class Room:
     def set(self, entity, state):
         self.states[entity] = (state, self.now)
 
-    def run(self, seconds, step=30):
+    def run(self, seconds, step=20):
         """Time passes with nobody touching anything."""
         out = []
         for _ in range(int(seconds // step)):
@@ -63,7 +63,7 @@ class Leaving(unittest.TestCase):
         room.run(89 * 60)
         self.assertEqual(room.did, [])
         self.assertEqual(room.looks, 0)
-        room.run(2 * 60)
+        room.run(60)
         self.assertEqual(room.did, ["dark", "arm", "sleep"])
         self.assertEqual(room.looks, 1)
         self.assertTrue(room.saved["dark"])
@@ -149,10 +149,38 @@ class Leaving(unittest.TestCase):
 class ComingBack(unittest.TestCase):
     def asleep(self):
         room = Room()
-        room.run(91 * 60)
+        room.run(90 * 60 + 30)
         self.assertEqual(room.did, ["dark", "arm", "sleep"])
         room.did.clear()
         return room
+
+    def test_a_sleep_too_short_to_show_on_the_clock_is_still_a_wake(self):
+        room = self.asleep()
+        room.run(60)                                         # asleep for under a minute, or not at all
+        self.assertEqual(sorted(room.did), ["disarm", "kick"])
+        room.did.clear()
+        room.run(60 * 60)
+        self.assertEqual(room.did, [])                       # and one wake only
+
+    def test_a_slow_look_with_the_camera_is_not_taken_for_a_sleep(self):
+        room = Room()
+        room.camera = True
+        room.look = lambda: setattr(room, "now", room.now + 80) or True
+        room.follower.anyone = room.look
+        room.run(120 * 60)
+        self.assertEqual(room.did, [])
+        self.assertFalse(any("awake again" in line for line in room.said))
+
+    def test_a_try_out_sleeps_at_once_and_comes_back_the_same_way(self):
+        room = Room()
+        room.set(rp.FIRST, "on")                             # someone is sitting right there
+        room.follower.poll()
+        self.assertEqual(room.follower.try_out(), "sleep")
+        self.assertEqual(room.did, ["dark", "arm", "sleep"])
+        room.did.clear()
+        room.now += 600
+        room.follower.poll()
+        self.assertEqual(sorted(room.did), ["disarm", "kick", "light", "screens"])
 
     def test_a_walk_in_lights_everything(self):
         room = self.asleep()
@@ -206,9 +234,9 @@ class ComingBack(unittest.TestCase):
         room.now += 3600
         room.idle = 1
         room.follower.poll()
-        room.run(5 * 60)
-        self.assertGreaterEqual(room.did.count("light"), 2)
-        self.assertLessEqual(room.did.count("light"), 6)     # once a minute, not every poll
+        room.run(5 * 60, step=5)
+        self.assertGreaterEqual(room.did.count("light"), 5)
+        self.assertLessEqual(room.did.count("light"), 17)    # every twenty seconds, not every poll
 
 
 class Telling(unittest.TestCase):

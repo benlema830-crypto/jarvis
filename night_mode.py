@@ -58,8 +58,13 @@ def _api(method, path, body=None, timeout=None):
     url, token = home_assistant._config()
     s = requests.Session()
     s.trust_env = False
-    r = s.request(method, url + path, json=body, timeout=timeout,
-                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    try:
+        r = s.request(method, url + path, json=body, timeout=timeout,
+                      headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    except requests.ConnectionError:
+        if not home_assistant.unreachable():    # no second address to try, or it is the one that just failed
+            raise
+        return _api(method, path, body, timeout)
     r.raise_for_status()
     return r.json() if r.text else {}
 

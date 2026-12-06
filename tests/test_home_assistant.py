@@ -312,6 +312,38 @@ class ApiTest(unittest.TestCase):
             with self.assertRaisesRegex(ha.HomeError, 'rejected the access token'):
                 ha._api('GET', '/api/states')
 
+    def test_the_second_address_is_used_when_the_first_does_not_answer(self):
+        asked = []
+
+        def request(method, address, **kwargs):
+            asked.append(address)
+            if address.startswith('http://home'):
+                raise ha.requests.ConnectTimeout()
+            return mock.Mock(status_code=200, headers={'Content-Type': 'application/json'}, json=lambda: {'state': 'on'})
+        session = mock.Mock()
+        session.request.side_effect = request
+        env = {'HA_URL': 'http://home', 'HA_TOKEN': 'secret', 'HA_FALLBACK_URL': 'http://tailnet/'}
+        with mock.patch.dict(os.environ, env), mock.patch.object(ha.requests, 'Session', return_value=session), \
+             mock.patch.object(ha, '_fallback_until', [0.0]):
+            self.assertEqual(ha._api('GET', '/api/states/x'), {'state': 'on'})
+            self.assertEqual(asked, ['http://home/api/states/x', 'http://tailnet/api/states/x'])
+            ha._api('GET', '/api/states/x')         # and it stays on the second for a while: no wait each time
+            self.assertEqual(asked[-1], 'http://tailnet/api/states/x')
+            self.assertEqual(len(asked), 3)
+            ha._fallback_until[0] = 1.0              # the while is over: the home address is tried first again
+            ha._api('GET', '/api/states/x')
+            self.assertEqual(asked[3], 'http://home/api/states/x')
+
+    def test_no_second_address_means_the_old_answer(self):
+        session = mock.Mock()
+        session.request.side_effect = ha.requests.ConnectTimeout()
+        with mock.patch.dict(os.environ, {'HA_URL': 'http://home', 'HA_TOKEN': 'secret', 'HA_FALLBACK_URL': ''}), \
+             mock.patch.object(ha.requests, 'Session', return_value=session), \
+             mock.patch.object(ha, '_fallback_until', [0.0]):
+            with self.assertRaisesRegex(ha.HomeError, "couldn't reach Home Assistant"):
+                ha._api('GET', '/api/states')
+        self.assertEqual(session.request.call_count, 1)
+
 
 if __name__ == '__main__':
     unittest.main()

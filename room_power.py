@@ -24,6 +24,10 @@ someone is seen.
 
 Windows puts a PC woken over the network back to sleep after about two minutes if nobody touches it. So while night
 mode is off this thread tells Windows the system is needed, and the rule above is what sends it to sleep.
+
+To try it without leaving for an hour and a half: create the empty file data/room-power-try. Within a few seconds
+the projector goes dark, the walk-in switch goes on and the PC sleeps, exactly as for an empty room. Have a way
+back first (a walk-in, a text, a key, or Home Assistant's script.wake_pc_test).
 """
 import datetime
 import json
@@ -37,13 +41,17 @@ EMPTY_SECONDS = 90 * 60
 LOOK_AGAIN = 20 * 60        # after the camera showed a person
 LOOK_RETRY = 5 * 60         # after the camera couldn't say
 BLIND_LOOKS = 3             # this many looks in a row without an answer count as nobody
-LIGHT_RETRY = 60            # between tries to light a projector that didn't take it
+LIGHT_RETRY = 20            # between tries to light a projector that didn't take it (it can be off the Wi-Fi for
+                            # a minute or two after the PC wakes: seen in the 2026-12-05 try-out)
 BACK_SECONDS = 60           # a sign this fresh means someone is here now
 LIGHT_FOR = 10 * 60         # how long after that sign a projector that won't light is tried again
 POLL_SECONDS = 5
-WAKE_GAP = 90               # the clock moved this far between two polls: the PC was asleep
+WAKE_GAP = 30               # the clock moved this far between two polls: the PC was asleep
+ASKED_WAIT = 45             # this long after this rule asked for sleep, the PC counts as having slept and woken
+                            # (a sleep shorter than WAKE_GAP, or one that never happened, is not left hanging)
 ARMED = 'input_boolean.pc_wake_on_entry'
 PATH = Path(__file__).resolve().parent / 'data' / 'room-power.json'
+TRY = PATH.with_name('room-power-try')
 
 
 def _since(state):
@@ -68,6 +76,7 @@ class Follower:
         self.next_look = self.next_light = self.back_until = 0.0
         self.blind = 0
         self.held = None
+        self.asked = None           # when this rule last asked for sleep, until the wake is noticed
 
     def _signs(self, now):
         """(the latest moment someone was certainly here or None, whether the room could be read at all)."""
@@ -98,8 +107,13 @@ class Follower:
     def poll(self):
         """One look at the room. What was decided, or None when there was nothing to decide."""
         now = self.clock()
-        woke = now - self.last >= WAKE_GAP
-        self.last = now
+        woke = now - self.last >= WAKE_GAP or (self.asked is not None and now - self.asked >= ASKED_WAIT)
+        try:
+            return self._decide(now, woke)
+        finally:
+            self.last = self.clock()    # a slow look with the camera is not a sleep
+
+    def _decide(self, now, woke):
         night = bool(self.night())
         self.awake(not night)
         if woke:
@@ -151,12 +165,18 @@ class Follower:
                  + ("; the projector is dark" if self.is_dark else "")
                  + ("; a walk-in wakes it" if self.armed else "") + ")")
         self.blind, self.next_look, self.back_until = 0, 0.0, 0.0
-        self.seen = now + WAKE_GAP      # nothing more is decided until the wake is noticed
+        self.seen = now + ASKED_WAIT    # nothing more is decided until the wake is noticed
+        self.asked = now
         self.sleep()
         return 'sleep'
 
+    def try_out(self):
+        """Do now what an empty room does after an hour and a half, whoever is in it."""
+        return self._sleep(self.clock(), "a try-out was asked for")
+
     def _woke(self, now):
         self.seen = now                 # a fresh hour and a half, whoever or whatever woke it
+        self.asked = None
         self.next_look, self.blind, self.held = 0.0, 0, None
         try:
             self.kick()
@@ -315,6 +335,9 @@ def start():
     def loop():
         while True:
             try:
+                if TRY.exists():
+                    TRY.unlink()
+                    follower.try_out()
                 follower.poll()
             except Exception as error:
                 print(f"(Room power: a look at the room failed: {type(error).__name__}: {error})", flush=True)

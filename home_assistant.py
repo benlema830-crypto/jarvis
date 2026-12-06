@@ -86,11 +86,31 @@ def _resolve_default(query, target, everything):
     return candidates
 
 
+FALLBACK_SECONDS = 120
+_fallback_until = [0.0]    # until then the Pi is asked at its second address (HA_FALLBACK_URL)
+
+
 def _config():
     url, token = os.getenv('HA_URL', '').rstrip('/'), os.getenv('HA_TOKEN', '')
     if not url or not token:
         raise HomeError("Home Assistant isn't set up: add HA_URL and HA_TOKEN to .env.")
+    other = os.getenv('HA_FALLBACK_URL', '').rstrip('/')
+    if other and time.time() < _fallback_until[0]:
+        url = other
     return url, token
+
+
+def unreachable():
+    """The Pi didn't answer at its home address. True when there is a second address to try (HA_FALLBACK_URL, its
+    Tailscale address); _config() then gives that one for the next two minutes. Seen 2026-12-05: for minutes after
+    the PC woke from sleep the Pi answered over Tailscale but not at 192.168.0.45 (a Wi-Fi access point in the
+    house does not pass "who has this address" questions on to its clients), and everything Jarvis does on waking
+    was told Home Assistant was down."""
+    other = os.getenv('HA_FALLBACK_URL', '').rstrip('/')
+    if not other or time.time() < _fallback_until[0]:
+        return False
+    _fallback_until[0] = time.time() + FALLBACK_SECONDS
+    return True
 
 
 def _api(method, path, payload=None):
@@ -100,7 +120,10 @@ def _api(method, path, payload=None):
     try:
         response = session.request(method, url + path, json=payload, timeout=(3, 10), allow_redirects=False,
                                    headers={'Authorization': f'Bearer {token}'})
-    except requests.RequestException:
+    except requests.RequestException as error:
+        if isinstance(error, requests.ConnectionError) and unreachable():
+            session.close()
+            return _api(method, path, payload)
         raise HomeError("I couldn't reach Home Assistant. Is the Pi on?") from None
     finally:
         session.close()
