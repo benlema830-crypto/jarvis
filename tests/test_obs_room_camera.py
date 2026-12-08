@@ -26,13 +26,21 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(scene["settings"]["items"][0]["source_uuid"], source["uuid"])
         self.assertEqual(planned["scene_order"], [{"name": "Scene"}, {"name": "Room camera"}])
 
-    def test_the_feed_is_turned_upright_and_fills_the_height_in_the_middle(self):
+    def test_the_feed_fills_the_canvas_in_the_middle_unturned(self):
         item = obs.item("camera", (2560, 1440))
-        self.assertEqual((item["rot"], item["align"]), (90.0, 5))
-        self.assertEqual(item["scale"], {"x": 0.5, "y": 0.5})               # 2880 wide on its side -> 1440 high
-        self.assertEqual(item["pos"], {"x": 1684.0, "y": 0.0})              # 808 across: from 876 to 1684
-        self.assertAlmostEqual(item["pos_rel"]["x"], (2 * 1684 - 2560) / 1440)
-        self.assertEqual(item["pos_rel"]["y"], -1.0)
+        self.assertEqual((item["rot"], item["align"]), (0.0, 5))
+        self.assertAlmostEqual(item["scale"]["x"], 2560 / 2880)            # as wide as the canvas
+        self.assertEqual(item["pos"], {"x": 0.0, "y": 1.78})                # 1436.4 high: a sliver above and below
+        self.assertEqual(item["pos_rel"]["x"], -2560 / 1440)
+
+    def test_a_feed_still_turned_from_when_the_camera_lay_on_its_side_is_put_right(self):
+        planned, _ = obs.plan(THEIRS, URL)
+        old = planned["sources"][3]["settings"]["items"][0]
+        old.update(rot=90.0, pos={"x": 1684.0, "y": 0.0})
+        fixed, changes = obs.plan(planned, URL)
+        self.assertEqual(changes, ["the feed in the 'Room camera' scene, no longer turned (the camera stands upright)"])
+        self.assertEqual(fixed["sources"][3]["settings"]["items"][0]["rot"], 0.0)
+        self.assertEqual(obs.plan(fixed, URL)[1], [])
 
     def test_doing_it_twice_changes_nothing_and_a_new_address_changes_only_that(self):
         planned, _ = obs.plan(THEIRS, URL)

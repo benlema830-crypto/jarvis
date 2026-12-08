@@ -110,7 +110,7 @@ def _question(previous, night):
         again = ("\n\nThe list from last time is below. For a thing that is still where it was, repeat its line "
                  "word for word. For a thing that has moved, keep its name and write the new place. Leave out "
                  "what the pictures no longer show, and add what is new.\n" + '\n'.join(previous))
-    return f"""The attached pictures are from one camera in a bedroom, lying above the desk. They are {len(room_camera.VIEWS)} aims of the same room, in this order, so the same thing can show in more than one:
+    return f"""The attached pictures are from one camera in a bedroom, standing on the dresser beside the bed. They are {len(room_camera.VIEWS)} aims of the same room, in this order, so the same thing can show in more than one:
 {aims}
 {dark}
 Write an inventory of the room for answering "where is my ...?" later: the furniture, and everything lying, standing or hanging on or in it, down to things the size of a phone or a set of keys when you can tell what they are. Loose things, the ones that get moved, matter most. One line per thing, even when two pictures show it. Leave out the walls, the floor and the ceiling themselves, and any person.

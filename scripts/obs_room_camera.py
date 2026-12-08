@@ -1,10 +1,11 @@
-"""Put the room camera into OBS: a Media Source on the camera's own live feed, turned upright, in its own scene.
+"""Put the room camera into OBS: a Media Source on the camera's own live feed, in its own scene.
 
     python scripts/obs_room_camera.py            # show what would change
     python scripts/obs_room_camera.py --apply    # back the scene collection up, then write it
 
-The camera lies on its side, so its feed comes a quarter turn round; the scene item is turned 90 degrees and fitted
-to the canvas height. The source is muted: the feed carries the camera's microphone, which would double the
+The feed fills the canvas, centred. Until 2026-12-05 the camera lay on its side and the item was turned 90 degrees;
+it stands upright on the dresser now (2026-12-08), so the item is not turned, and running this again puts an
+item still turned the old way right. The source is muted: the feed carries the camera's microphone, which would double the
 owner's own. Their other scenes are not touched; the source can be added to any of them ("Add existing").
 
 The feed's address is ROOM_CAMERA_RTSP in .env. It holds the login of a view-only account on the camera ("obs",
@@ -28,8 +29,9 @@ sys.path.insert(0, str(ROOT))
 
 SCENE = 'Room camera'
 SOURCE = 'Room camera feed'   # OBS keeps sources and scenes in one list of names: the two must differ
-FEED = (2880, 1616)     # the camera's main stream, as it arrives (on its side)
+FEED = (2880, 1616)     # the camera's main stream, as it arrives
 OBS = Path(os.environ.get('APPDATA', '')) / 'obs-studio'
+PLACING = ('rot', 'pos', 'pos_rel', 'scale', 'scale_rel')   # what item() decides about where the feed sits
 COMMON = {'prev_ver': 0, 'mixers': 0, 'sync': 0, 'flags': 0, 'volume': 1.0, 'balance': 0.5, 'enabled': True,
           'muted': False, 'push-to-mute': False, 'push-to-mute-delay': 0, 'push-to-talk': False,
           'push-to-talk-delay': 0, 'hotkeys': {}, 'deinterlace_mode': 0, 'deinterlace_field_order': 0,
@@ -61,13 +63,11 @@ def media_settings(url):
 
 
 def item(source_uuid, canvas, feed=FEED):
-    """The feed turned a quarter turn clockwise, as tall as the canvas, in the middle of it. OBS turns an item
-    round its top-left corner, so that corner sits at the picture's top right."""
+    """The feed as large as fits the canvas, in the middle of it."""
     width, height = canvas
-    scale = height / feed[0]                    # the feed's width becomes the picture's height
-    across = feed[1] * scale
-    pos = {'x': round((width - across) / 2 + across, 2), 'y': 0.0}
-    return {'name': SOURCE, 'source_uuid': source_uuid, 'visible': True, 'locked': False, 'rot': 90.0,
+    scale = min(width / feed[0], height / feed[1])
+    pos = {'x': round((width - feed[0] * scale) / 2, 2), 'y': round((height - feed[1] * scale) / 2, 2)}
+    return {'name': SOURCE, 'source_uuid': source_uuid, 'visible': True, 'locked': False, 'rot': 0.0,
             'scale_ref': {'x': float(width), 'y': float(height)}, 'align': 5, 'bounds_type': 0, 'bounds_align': 0,
             'bounds_crop': False, 'crop_left': 0, 'crop_top': 0, 'crop_right': 0, 'crop_bottom': 0, 'id': 1,
             'group_item_backup': False, 'pos': pos,
@@ -92,18 +92,23 @@ def plan(data, url):
     elif source.get('settings', {}).get('input') != url:
         source['settings'] = dict(source.get('settings', {}), **media_settings(url))
         changes.append(f"the '{SOURCE}' source's feed address")
+    placed = item(source['uuid'], canvas)
+    for scene in (s for s in sources if s.get('id') == 'scene' and s.get('name') == SCENE):
+        for old in scene.get('settings', {}).get('items', []):
+            if old.get('source_uuid') == source['uuid'] and any(old.get(k) != placed[k] for k in PLACING):
+                old.update({k: placed[k] for k in PLACING})
+                changes.append(f"the feed in the '{SCENE}' scene, no longer turned (the camera stands upright)")
     if not any(s.get('id') == 'scene' and s.get('name') == SCENE for s in sources):
         other = next((s for s in sources if s.get('id') == 'scene'), {})
         scene = dict(COMMON, name=SCENE, uuid=str(uuid.uuid4()), id='scene', versioned_id='scene',
                      hotkeys={'OBSBasic.SelectScene': [], 'libobs.show_scene_item.1': [],
                               'libobs.hide_scene_item.1': []},
-                     settings={'id_counter': 1, 'custom_size': False, 'items': [item(source['uuid'], canvas)]})
+                     settings={'id_counter': 1, 'custom_size': False, 'items': [placed]})
         if other.get('canvas_uuid'):
             scene['canvas_uuid'] = other['canvas_uuid']
         sources.append(scene)
         data.setdefault('scene_order', []).append({'name': SCENE})
-        changes.append(f"a scene '{SCENE}' with the feed turned upright, {canvas[1]} high on the {canvas[0]} by "
-                       f"{canvas[1]} canvas")
+        changes.append(f"a scene '{SCENE}' with the feed filling the {canvas[0]} by {canvas[1]} canvas")
     return data, changes
 
 

@@ -70,8 +70,8 @@ class LookTest(unittest.TestCase):
             image, words = room_camera.look()
         self.assertEqual(image["source"]["media_type"], "image/jpeg")
         shown = Image.open(io.BytesIO(base64.b64decode(image["source"]["data"])))
-        self.assertEqual(shown.size, (898, 1600))   # turned upright (the camera lies on its side) and shrunk
-        self.assertIn("bookcase in the window corner", words["text"])
+        self.assertEqual(shown.size, (1600, 898))   # shrunk, not turned: the camera stands upright
+        self.assertIn("dresser beside the bed", words["text"])
         self.assertNotIn("night vision", words["text"])
 
     def test_night_vision_is_said_so_colours_arent_guessed(self):
@@ -93,16 +93,16 @@ class LookTest(unittest.TestCase):
                 mock.patch.object(room_camera, "_state", return_value="day"), \
                 mock.patch.object(home_assistant, "_api") as api, \
                 mock.patch.object(room_camera.time, "sleep") as wait:
-            words = room_camera.look("Desk")[1]["text"]
+            words = room_camera.look("Bed")[1]["text"]       # the bed aim is the preset saved as "Desk"
             self.assertEqual(api.call_args.args[2], {"entity_id": room_camera.AIM, "option": "Desk"})
             self.assertEqual(wait.call_count, 1)
-            self.assertIn("aimed at 'desk'", words)
-            self.assertIn("from straight above", words)
+            self.assertIn("aimed at 'bed'", words)
+            self.assertIn("pillows at the head of the bed", words)
             self.assertIn("bedroom door", words)             # what no aim can see is always said
-            room_camera.look("desk")                         # again straight away: already there, nothing to wait for
+            room_camera.look("bed")                          # again straight away: already there, nothing to wait for
             self.assertEqual(wait.call_count, 1)
             room_camera.look()                               # the whole room again: it has to turn back
-            self.assertEqual(api.call_args.args[2]["option"], "Room")
+            self.assertEqual(api.call_args.args[2]["option"], "Bed")
             self.assertEqual(wait.call_count, 2)
             room_camera.look()                               # and now it is resting there
             self.assertEqual(api.call_count, 3)
@@ -112,8 +112,8 @@ class LookTest(unittest.TestCase):
                 mock.patch.object(room_camera, "_state", return_value="day"), \
                 mock.patch.object(home_assistant, "_api") as api:
             self.assertIn("aimed at 'room'", room_camera.look()[1]["text"])
-            refused = room_camera.look("door")               # it could see the door until it was laid on its side
-            self.assertIn("room, bed, closet, desk", refused)
+            refused = room_camera.look("closet")             # an aim from where the camera used to be
+            self.assertIn("room, bed.", refused)
             self.assertIn("bedroom door", refused)
             api.assert_not_called()
 
@@ -121,20 +121,20 @@ class LookTest(unittest.TestCase):
         with mock.patch.object(room_camera, "picture", return_value=jpeg()), \
                 mock.patch.object(room_camera, "_state", return_value="day"), \
                 mock.patch.object(home_assistant, "_api"), mock.patch.object(room_camera.time, "sleep"):
-            image, words = room_camera.look("desk", "Bottom")
+            image, words = room_camera.look("bed", "Bottom")
             shown = Image.open(io.BytesIO(base64.b64decode(image["source"]["data"])))
-            self.assertEqual(shown.size, (1600, 1283))      # 45% of the height, nearly unshrunk: twice the detail
+            self.assertEqual(shown.size, (1600, 404))       # 45% of the height, at more detail than the whole
             self.assertIn("only the bottom part", words["text"])
-            self.assertIn("top, middle or bottom", room_camera.look("desk", "left"))
+            self.assertIn("top, middle or bottom", room_camera.look("bed", "left"))
 
     def test_all_gives_every_aim_named_for_finding_something(self):
         with mock.patch.object(room_camera, "picture", return_value=jpeg((640, 360))), \
                 mock.patch.object(room_camera, "_state", return_value="day"), \
                 mock.patch.object(home_assistant, "_api") as api, mock.patch.object(room_camera.time, "sleep"):
             blocks = room_camera.look("all")
-        self.assertEqual([b["type"] for b in blocks], ["text", "image"] * 4 + ["text"])
-        self.assertEqual([b["text"].split("'")[1] for b in blocks[0:8:2]], ["room", "bed", "closet", "desk"])
-        self.assertEqual([c.args[2]["option"] for c in api.call_args_list], ["Bed", "Closet", "Desk"])
+        self.assertEqual([b["type"] for b in blocks], ["text", "image"] * 2 + ["text"])
+        self.assertEqual([b["text"].split("'")[1] for b in blocks[0:4:2]], ["room", "bed"])
+        self.assertEqual([c.args[2]["option"] for c in api.call_args_list], ["Desk"])
         self.assertIn("which aim shows it", blocks[-1]["text"])
 
     def test_the_bed_is_one_word_from_one_picture_and_an_empty_bed_is_looked_at_twice(self):
@@ -182,7 +182,7 @@ class LookTest(unittest.TestCase):
                 mock.patch.object(room_camera, "FOLDER", pathlib.Path(folder)):
             path = room_camera._keep(jpeg((640, 360)), 1796173050)
             with Image.open(path) as kept:
-                self.assertEqual(kept.size, (360, 640))
+                self.assertEqual(kept.size, (640, 360))
 
     def test_looking_at_the_room_is_a_tool_that_only_looks(self):
         self.assertIn("look_at_room", tools.TOOLS_BY_NAME)
@@ -218,22 +218,22 @@ class StreamTest(unittest.TestCase):
         self.calls.append(("api", path.rsplit("/", 1)[-1], (data or {}).get("option")))
 
     def test_a_hold_keeps_the_camera_on_one_aim_until_it_is_let_go(self):
-        said = room_camera.control("stream on", "Desk")
-        self.assertTrue(said.startswith("Confirmed: the room camera is held on 'desk'"), said)
-        self.assertEqual(self.calls, [("switch", "turn_off", room_camera.GUARD), ("select", "select_option", "Desk")])
-        self.assertEqual(room_camera.held(), "desk")
-        self.assertIn("held on its 'desk' aim", room_camera.status())
+        said = room_camera.control("stream on", "Room")
+        self.assertTrue(said.startswith("Confirmed: the room camera is held on 'room'"), said)
+        self.assertEqual(self.calls, [("switch", "turn_off", room_camera.GUARD), ("select", "select_option", "Bed")])
+        self.assertEqual(room_camera.held(), "room")
+        self.assertIn("held on its 'room' aim", room_camera.status())
         self.calls.clear()
         refused = room_camera.look("bed")                         # another aim: not turned, and told why
-        self.assertIn("held on its 'desk' aim for a live stream", refused)
+        self.assertIn("held on its 'room' aim for a live stream", refused)
         with mock.patch.object(room_camera, "ask_codex") as asked:
             self.assertIsNone(room_camera.bed_state())            # the bed check can't say; nothing is switched off
             asked.assert_not_called()
-        self.assertIn("aimed at 'desk'", room_camera.look("desk")[1]["text"])   # the held aim still gives a picture
+        self.assertIn("aimed at 'room'", room_camera.look("room")[1]["text"])   # the held aim still gives a picture
         self.assertEqual(self.calls, [])                          # and nothing turned the camera
         said = room_camera.control("stream_off")
         self.assertTrue(said.startswith("Confirmed: the stream hold is off"), said)
-        self.assertEqual(self.calls, [("switch", "turn_on", room_camera.GUARD), ("select", "select_option", "Room")])
+        self.assertEqual(self.calls, [("switch", "turn_on", room_camera.GUARD), ("select", "select_option", "Bed")])
         self.assertIsNone(room_camera.held())
         self.assertIn("wasn't being held", room_camera.control("stream_off"))
 
@@ -241,8 +241,8 @@ class StreamTest(unittest.TestCase):
         self.states[room_camera.PRIVACY] = "on"
         watcher = mock.Mock(saved={"restore_privacy": True})
         with mock.patch.object(room_camera, "_watcher", watcher),                 mock.patch.object(room_camera, "_saved", return_value={"restore_privacy": True}),                 mock.patch.object(room_camera, "_save") as save:
-            said = room_camera.stream(True)                       # no aim named: the desk
-        self.assertIn("held on 'desk'", said)
+            said = room_camera.stream(True)                       # no aim named: the room
+        self.assertIn("held on 'room'", said)
         self.assertEqual(self.states[room_camera.PRIVACY], "off")
         self.assertEqual(watcher.saved, {})
         save.assert_called_once_with({})
@@ -255,7 +255,7 @@ class StreamTest(unittest.TestCase):
         self.assertIn("NOT CONFIRMED", room_camera.stream(True, "bed"))
 
     def test_a_forgotten_hold_ends_when_obs_has_been_closed_or_after_twelve_hours(self):
-        hold = {"view": "desk", "since": 1000.0}
+        hold = {"view": "room", "since": 1000.0}
         self.assertEqual(room_camera.stream_over(hold, 1300.0, False, 0.0), (False, 0.0))     # OBS not opened yet
         self.assertEqual(room_camera.stream_over(hold, 1400.0, True, 0.0), (False, 1400.0))   # open
         self.assertEqual(room_camera.stream_over(hold, 1500.0, False, 1400.0), (False, 1400.0))   # just closed

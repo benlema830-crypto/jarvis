@@ -35,8 +35,8 @@ class TimelapseTest(unittest.TestCase):
             time.sleep(0.01)
 
     def test_start_takes_pictures_and_stop_makes_the_video_and_sends_it(self):
-        self.assertIn("Started", room_timelapse.start("Desk"))
-        self.assertIn("'desk' aim", room_timelapse.status())
+        self.assertIn("Started", room_timelapse.start("Bed"))
+        self.assertIn("'bed' aim", room_timelapse.status())
         self.assertIn("Stop it before", room_timelapse.start())       # one at a time
         self.frames(12)
         said = room_timelapse.stop()

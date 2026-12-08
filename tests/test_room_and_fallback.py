@@ -16,6 +16,7 @@ import model_provider
 import openai_api
 import presence_greeting
 import response_routing
+import room_camera
 import whereabouts
 from tests.test_away_jobs import Base as AwayBase
 
@@ -51,6 +52,18 @@ class WhereaboutsTest(unittest.TestCase):
     def test_a_phone_away_from_home_means_text_even_if_the_pc_is_in_use(self):
         self.assertTrue(self.out(idle=5, phone="not_home", sensor="on"))            # remote desktop from somewhere else
         self.assertTrue(self.out(idle=5, phone="Work", sensor="off", sensor_minutes=1))
+
+    def test_a_phone_stuck_on_away_loses_to_the_owner_at_the_pc(self):
+        # 2026-12-08: the phone last reported away at 11:55 and never reported coming home
+        reported = NOW - 5 * 3600
+        with mock.patch.object(room_camera, "_watcher", mock.Mock(at_pc=NOW - 60)), \
+                mock.patch.object(room_camera, "_reported_at", lambda state: reported):
+            self.assertFalse(self.out(idle=60, phone="not_home", sensor="off", sensor_minutes=90))
+            with house(phone="not_home", sensor="on"):
+                self.assertTrue(whereabouts.can_hear(NOW))
+                self.assertIn("count as home", whereabouts.describe(NOW))
+            reported = NOW - 30                                                    # then it reported leaving
+            self.assertTrue(self.out(idle=60, phone="not_home", sensor="on"))
 
     def test_when_the_house_cant_say_the_pc_decides(self):
         with mock.patch.object(whereabouts, "_read", lambda entity: None):

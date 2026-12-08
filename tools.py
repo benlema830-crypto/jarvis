@@ -456,25 +456,23 @@ def look_at_screen(active_window_only: bool = False):
 
 @beta_tool(eager_input_streaming=True)
 def look_at_room(view: str = "room", closer: str = ""):
-    """Take a picture with the room camera, which lies at the front edge of the bookcase in the window corner of
-    the bedroom, above the desk, so you can see the room itself: "did I leave the lamp on?", "what's on my bed?",
-    "what's on my desk?", "am I at my desk?", "is anyone in my room?", and
-    "look at this" / "what does this say?" when they have put something on the desk for you. For what is on the
-    monitors use look_at_screen instead.
+    """Take a picture with the room camera, which stands on the dresser beside the bed and looks across the room
+    at the desk wall, so you can see the room itself: "is the light on?", "am I at my desk?", "is anyone in my
+    room?", "is the projector screen down?". It sees the desk from across the room, so small things on it are hard
+    to make out. For what is on the monitors use look_at_screen instead.
 
     Args:
-        view: Where to aim first. "room" (the default): the middle of the room, with the foot of the bed, the
-            dresser and lamp, the small window, half the closet and the desk chair. "bed": the whole bed and its
-            head, the picture ledges, the dresser. "closet": the whole closet and the floor in front of it.
-            "desk": the desk top from straight above, the desk chair and whoever sits in it. "all": every aim, one
-            picture each, for finding where something is; it takes about forty seconds, so say you are having
-            a look round. The bedroom door and the big window are out of view from every aim: say so instead of
+        view: Where to aim first. "room" (the default): the desk wall, with the ceiling light, the projector
+            and its screen, the bookcase, the desk, the desk chair and whoever sits in it, the window, and the
+            pillow end of the bed in a corner. "bed": the window wall, the framed picture, the lamp and the
+            pillows at the head of the bed. "all": both aims, for finding where something is. The bedroom
+            door, the closet, the floor and most of the bed are out of view from every aim: say so instead of
             looking. Turning to another aim takes a few seconds; the camera turns back to "room" by itself a
             minute later.
         closer: Empty for the whole picture. "top", "middle" or "bottom" gives that part of the same aim at the
             camera's full detail, about twice as sharp. Look at the whole picture first, then ask for the part
-            that holds what they mean: a label, a note or a part lying on the desk is usually "desk" with
-            "middle" or "bottom". Print smaller than a headline may still be too small; say so, don't guess.
+            that holds what they mean: something on the desk is "room" with "bottom". Print smaller than a
+            headline may still be too small; say so, don't guess.
 
     Say only what the picture shows. If what they asked about is out of view or too dark to tell, say that. The
     camera can show that a person is there, not who it is. If the result is a sentence instead of a picture, there
@@ -551,8 +549,8 @@ def room_camera_control(action: str, value: str = "") -> str:
                 sees them asleep in bed late at night with the lights still on.
             inventory_on / inventory_off: whether the camera looks round the room by itself each time it goes
                 empty, to keep the list of what is where (room_inventory) up to date.
-        value: For timelapse_start, the aim to film: room (the default), bed, closet or desk. For stream_on, the
-            aim to hold: desk (the default), room, bed or closet. Otherwise empty.
+        value: For timelapse_start, the aim to film: room (the default) or bed. For stream_on, the aim to
+            hold: room (the default) or bed. Otherwise empty.
 
     Say only what the result reports: "Confirmed" means it happened, "Sent" means the command went but the camera
     doesn't report back, and NOT CONFIRMED / NOT DONE / NOT STARTED must be passed on.

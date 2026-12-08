@@ -14,7 +14,7 @@ import tools
 import truth_guard
 
 NOON = datetime.datetime(2026, 12, 2, 12, 0).timestamp()
-FIRST = [("black over-ear headphones", "on the desk, left of the mouse", "desk"),
+FIRST = [("black over-ear headphones", "on the desk, left of the mouse", "room"),
          ("white-backed phone", "on the bed, below the pillows", "bed"),
          ("silver table lamp", "on the dresser", "bed")]
 
@@ -23,12 +23,12 @@ class ParseTest(unittest.TestCase):
     def test_lines_become_things_and_anything_else_is_dropped(self):
         found = room_inventory.parse("Here is the list:\n"
                                      "name | where | aim\n"
-                                     "- black mouse | on the mouse pad | Desk\n"
+                                     "- black mouse | on the mouse pad | Bed\n"
                                      "2. red book | on the bed | under the bed\n"
                                      "black mouse | on the floor | room\n"
                                      "a line with no bars\n"
                                      " | nowhere | desk\n")
-        self.assertEqual(found, [("black mouse", "on the mouse pad", "desk"), ("red book", "on the bed", "room")])
+        self.assertEqual(found, [("black mouse", "on the mouse pad", "bed"), ("red book", "on the bed", "room")])
 
 
 class MergeTest(unittest.TestCase):
@@ -42,7 +42,7 @@ class MergeTest(unittest.TestCase):
         data, _ = room_inventory.merge({}, FIRST, NOON)
         second = [("Black over-ear headphones", "on the bed, by the pillows", "bed"),   # moved; a capital is no new thing
                   ("silver table lamp", "on the dresser", "bed"),                       # as it was
-                  ("brown leather wallet", "on the desk, by the keyboard", "desk")]     # new
+                  ("brown leather wallet", "on the desk, by the keyboard", "room")]     # new
         data, changes = room_inventory.merge(data, second, NOON + 3600)
         self.assertEqual(changes, [
             "moved: black over-ear headphones, from on the desk, left of the mouse to on the bed, by the pillows",
@@ -97,7 +97,7 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(self.asked[0][0], [f"{view}.jpg" for view in room_camera.VIEWS])
         self.assertNotIn("last time", self.asked[0][1])
         said = room_inventory.scan(NOON + 3600)
-        self.assertIn("black over-ear headphones | on the desk, left of the mouse | desk", self.asked[1][1])
+        self.assertIn("black over-ear headphones | on the desk, left of the mouse | room", self.asked[1][1])
         self.assertIn("no longer in view: black over-ear headphones", said)
         remembered = room_inventory.remembered(NOON + 3600 + 600)
         self.assertIn("- white-backed phone: on the bed, below the pillows [bed]", remembered)

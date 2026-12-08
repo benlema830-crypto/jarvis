@@ -8,6 +8,11 @@ they are out of the room:
 The PC counts because the desk sits in the sensor's blind spot (see presence_greeting.py). Replying to a message
 they sent is not decided here: that always goes back the way it came.
 
+A phone that says "away" is believed unless the owner has used the PC at its own keyboard since it last reported
+(added 2026-12-08): that afternoon the iPhone had last reported at 11:55 from 14 km away and never reported coming
+home, so Jarvis texted the owner while they sat at the desk. The room camera's watcher keeps track of that PC use
+(room_camera.owner_at_pc): unlocked, not a remote session, not Jarvis's own screen agent, several separate inputs.
+
 The sensor loses someone lying still, so "clear for thirty minutes" can also be them asleep in bed. Texts are
 silent, so that mistake is cheap; speaking is not, which is why can_hear() never trusts the sensor at night.
 """
@@ -68,13 +73,20 @@ def _seconds_in_state(state, now):
         return None
 
 
+def _phone_away(state, now) -> bool:
+    """The phone says away from home, and the owner hasn't used the PC at its own keyboard since it reported."""
+    if _value(state) in (None, 'home'):
+        return False
+    import room_camera
+    return not room_camera.owner_home_by_pc(state, now, OUT_SECONDS)
+
+
 def out_of_room(idle_seconds=None, now=None) -> bool:
     """True when the owner has left the room, so a text is the way to reach them."""
     now = now or time.time()
     idle = _idle() if idle_seconds is None else idle_seconds
-    phone = _value(_read(presence_greeting.PERSON))
-    if phone is not None and phone != 'home':
-        return True  # away from home, whatever the PC says: they may be using it by remote desktop
+    if _phone_away(_read(presence_greeting.PERSON), now):
+        return True  # away from home, whatever idle says: they may be using it by remote desktop
     if idle is not None and idle < OUT_SECONDS:
         return False  # at the desk within the half hour
     if _seen_by_another(now):
@@ -111,7 +123,7 @@ def can_hear(now=None) -> bool:
     moment = datetime.datetime.fromtimestamp(now) if now else datetime.datetime.now()
     if presence_greeting.quiet(moment):
         return False
-    if _value(_read(presence_greeting.PERSON)) not in (None, 'home'):
+    if _phone_away(_read(presence_greeting.PERSON), now or time.time()):
         return False
     return _value(_read(presence_greeting.SENSOR)) == 'on' or _seen_by_another(now)
 
@@ -128,7 +140,10 @@ def describe(now=None) -> str:
     others = {SECOND_SENSOR: "second sensor", CAMERA_PERSON: "room camera"}
     seeing = [name for entity, name in others.items() if _value(_read(entity)) == 'on' and not _stuck(_read(entity), entity, now)]
     seen += f"; {' and '.join(seeing)} see{'s' if len(seeing) == 1 else ''} someone" if seeing else ""
-    facts = (f"phone {_value(phone) or 'not readable'}; bedroom sensor {seen}; "
+    said = _value(phone) or 'not readable'
+    if said not in ('home', 'not readable') and not _phone_away(phone, now):
+        said += ", but the owner has used the PC since it last reported, so they count as home"
+    facts = (f"phone {said}; bedroom sensor {seen}; "
              f"PC last used {'unknown' if idle is None else f'{int(idle // 60)} minutes ago'}")
     if out_of_room(idle, now):
         return f"The owner is out of their room ({facts}): a question or away-work news is texted, updates are held."

@@ -70,7 +70,7 @@ Move records and original shortcut backups are in `data/reports/ceo-separation-2
 | Performance | performance.py (data/turn_metrics.jsonl, scorecard), task_effort.py, scripts/benchmark_models.py |
 | MCP armory | mcp_connections.py (encrypted store and tool transport), mcp_oauth.py (browser authorization and token lifecycle) |
 | Where the owner is | whereabouts.py (out of the room: the phone is away from home, or the bedroom sensor and the PC have both been quiet for 30 minutes; decides whether Jarvis texts or speaks) |
-| Room camera | room_camera.py (`look_at_room` tool: stills from the Reolink E1 Pro on the bedroom shelf, through Home Assistant; a picture and a clip to the owner's Telegram when it reports a person while their phone is away from home; `room_camera_control`: privacy mode, siren), room_timelapse.py (a timelapse video), lights_out.py (asleep with the lights on: they go off), room_inventory.py (`room_inventory` tool: the remembered list of what is in the room and where) |
+| Room camera | room_camera.py (`look_at_room` tool: stills from the Reolink E1 Pro on the dresser by the bed, through Home Assistant; a picture and a clip to the owner's Telegram when it reports a person while their phone is away from home; `room_camera_control`: privacy mode, siren), room_timelapse.py (a timelapse video), lights_out.py (asleep with the lights on: they go off), room_inventory.py (`room_inventory` tool: the remembered list of what is in the room and where) |
 | Glasses | glasses.py (the Rokid AI glasses: answers cut into pages for the display, the photo they take, `look_through_glasses` tool), the /glasses routes in phone_bridge.py, glasses/jarvis-aiui (the app on the glasses), scripts/setup_glasses.py (its key and config), docs/GLASSES.md |
 | Trading lab | lab_paper.py (`paper_trading` tool and the wall's lab screen: reads the status the lab's own daily paper run writes in Documents\Trading Agent\runs\nb1_paper; the run is a Windows scheduled task, "NB1 paper run", in that project, with simulated fills and no broker; nothing there is changed from here) |
 | Paid fallback | openai_api.py (the OpenAI API on the owner's key: the conversation when the ChatGPT plan is at its limit, and one command at a time on request) |
@@ -599,35 +599,30 @@ or one named by part of its title or program, as lines like `button "Reload" at 
 A Reolink E1 Pro (indoor, pan and tilt) at 192.168.0.18. Home Assistant holds its login (the Reolink integration,
 entry "E1 Pro"); Jarvis only talks to Home Assistant.
 
-It lies on its side at the front edge of the bookcase in the window corner of the bedroom, above the desk (the
-owner laid it down later the same day). Standing upright on the bookcase it could not tilt below level, so it saw
-the closet and the bedroom door but never the desk. On its side its pan swings up and down, its tilt points the
-lens out over the edge, and its picture comes out a quarter turn round: `room_camera.upright` turns it back.
+It stands upright on the dresser beside the bed and looks across the room at the desk wall (the owner moved it
+there on 2026-12-05; the code caught up on 2026-12-08). Its picture comes out upright, so `room_camera.upright`
+turns nothing now (`UPRIGHT = 0`). Upright it cannot tilt below level, so the bed beside it shows only at its
+pillow end. From 2026-12-01 to 12-05 it lay on its side on the bookcase above the desk, and the four presets were
+saved for that spot. Swept again on 2026-12-08, from the dresser:
 
-The room from the camera as it lies now. Pan runs 0 to about 7360 and swings the view from the ceiling (below about
-2900) down through the room to straight down on the desk (about 4800), then onto the wall. Tilt runs 0 to 1240
-(not 750, where it rests after power-on) and swings the view sideways: low tilts look along the bookcase top,
-750 is the bed, 1240 is the closet.
+| Preset | Aim (`VIEWS`) | What it sees now |
+| --- | --- | --- |
+| "Bed" | room, the resting aim | the ceiling light and projector, the projector screen, the bookcase, the desk with its monitors, the desk chair, the window, the pillow end of the bed in a corner |
+| "Desk" | bed | the window wall, the framed picture of stones, the lamp close up, the pillows along the bottom |
+| "Room", "Closet" | not used | mostly ceiling |
 
-| Preset (pan, tilt) | What it sees, top to bottom of the upright picture |
-| --- | --- |
-| "Room" (3817, 1074), the resting aim | the ceiling light, lamp, small window and dresser, the foot half of the bed, the closet's left door and clothes, the floor in the middle of the room, the desk chair |
-| "Bed" (4003, 753) | the ceiling light, the picture ledges, lamp, small window and dresser, the whole bed, the floor, the top of the desk chair and the near end of the desk |
-| "Closet" (3611, 1240) | the ceiling light, the small window and dresser, the whole closet, the floor in front of it, the desk chair |
-| "Desk" (4765, 744) | the foot of the bed, the floor, the desk chair, the desk top from straight above, the top edge of the monitors and the cables behind |
+Out of view from every aim: the bedroom door, the closet, the floor and most of the bed. The "Bed" preset is the
+camera's guard position (set 2026-12-08; guard return had been off since the move, now on again, 60 s), so it
+turns back there by itself. The presets keep their old names because Home Assistant cannot save presets.
 
-Out of view from every aim: the bedroom door, the big window, the tall bookcase by the door. The "Room" aim is the
-camera's guard position with guard return on (60 s), so it turns back there by itself. The owner expects all of
-this to change when a new desk arrives.
-
-- Aims: `look_at_room(view)` takes room, bed, closet or desk (`room_camera.VIEWS`), chooses the preset through
-  `select.e1_pro_ptz_preset` and waits 4 s for the turn. Measured through the tool: 6.3 s with a turn, 5.5 s without.
-- If the camera is moved again the presets are wrong. Sweep it with the camera's own login (the `reolink-aio`
-  library: `PtzCtrl` Left/Right/Up/Down then Stop, `GetPtzCurPos` for the true position, `SetPtzPreset`,
-  `SetPtzGuard`). Home Assistant's pan and tilt sensors lag by many seconds, so they are no use for aiming.
-- The camera's person detection works on the sideways picture for someone standing: it fired three times while
-  the owner stood in view (2026-12-01, 7:47 to 7:53 pm). It read "no person" while he lay in bed. The away alert
-  rests on it.
+- Aims: `look_at_room(view)` takes room or bed (`room_camera.VIEWS`), chooses the preset through
+  `select.e1_pro_ptz_preset` and waits 4 s for the turn.
+- If the camera is moved again the presets are wrong. Sweep it by choosing each preset and looking, or with the
+  camera's own login (the `reolink-aio` library: `PtzCtrl` Left/Right/Up/Down then Stop, `GetPtzCurPos`,
+  `SetPtzPreset`, `SetPtzGuard`) to save new ones. Home Assistant's pan and tilt sensors lag by many seconds.
+- The bed check (`bed_state`, used by the morning alarm and lights_out) sees only the pillows from here, and is
+  told to answer UNSURE when too little of the bed shows. Not yet tried with someone in the bed.
+- OBS's "Room camera" scene shows the feed unturned since 2026-12-08 (`scripts/obs_room_camera.py --apply`).
 
 - `look_at_room` (`room_camera.look`): the full-size still `camera.e1_pro_snapshots_clear` (switched on by hand in
   Home Assistant; it is off by default), shrunk to 1600 pixels and handed to the brain like a screenshot. It says
