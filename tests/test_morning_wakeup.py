@@ -255,6 +255,55 @@ class AlarmTest(unittest.TestCase):
         self.assertEqual(a.poll(), 'up')
         self.assertEqual(calls, [{'at_least': mw.WAKE_VOLUME}, {'level': 0.4}])
 
+    def listening(self, levels, **more):
+        """An alarm with the room camera's microphone giving these readings in turn, its waits skipped."""
+        heard = iter(levels)
+        a = mw.Alarm(self.queued.append, lambda e: self.states[e],
+                     lambda d, s, data: self.services.append((d, s, data)), lambda: '', lambda: self.idle,
+                     lambda: self.last_user, clock=lambda: self.now, room_sound=lambda: next(heard, None),
+                     pc_sound=lambda: 'Outputs: Speakers (Bose Micro SoundLink) 70%.', **more)
+        a.sleep = lambda seconds: None
+        self.assertEqual(a.poll(), 'woke')
+        a.listener.join(5)
+        self.assertFalse(a.listener.is_alive())
+        return a, mw._load()['last_run']
+
+    def test_a_room_that_got_louder_after_the_ring_is_recorded_as_heard(self):
+        # 2026-12-08: every step was "done" and the owner heard nothing until they unlocked the PC at 8:00.
+        # Readings: one to start the stream, the quiet room, one more to restart it, then the ring.
+        a, run = self.listening([-70.0, -63.0, -62.0, -61.0, -31.0])
+        self.assertTrue(run['heard'].startswith('Confirmed: the room got 32 dB louder'), run['heard'])
+        self.assertEqual([x for x in self.services if x[0] == 'notify'], [])
+        self.assertNotIn('pc_sound', run)
+
+    def test_a_room_that_stayed_quiet_rings_the_phone_and_keeps_what_the_pc_was_doing(self):
+        a, run = self.listening([-70.0, -63.0] + [-62.5] * 20)
+        self.assertTrue(run['heard'].startswith('NOT CONFIRMED: the room stayed as quiet'), run['heard'])
+        notify = [x for x in self.services if x[0] == 'notify']
+        self.assertEqual(len(notify), 1)
+        self.assertEqual(notify[0][2]['data']['push']['sound']['critical'], 1)
+        self.assertIn("can't hear it", notify[0][2]['message'])
+        self.assertEqual((run['heard_alert'], run['pc_sound']), ('done', 'Outputs: Speakers (Bose Micro SoundLink) 70%.'))
+        self.assertIn('NOT CONFIRMED', '\n'.join(mw.describe()))      # Jarvis is told when asked how the alarm went
+
+    def test_a_camera_that_gives_no_sound_is_said_and_nobody_is_alerted_on_a_guess(self):
+        a, run = self.listening([])
+        self.assertTrue(run['heard'].startswith('not checked'), run['heard'])
+        self.assertEqual([x for x in self.services if x[0] == 'notify'], [])
+
+    def test_the_end_of_the_wake_up_is_recorded_with_the_volume_the_music_is_left_at(self):
+        # The speaker goes back to where it was while the morning's music is still playing on it.
+        a = mw.Alarm(self.queued.append, lambda e: self.states[e], lambda *x: None, lambda: '', lambda: self.idle,
+                     lambda: self.last_user, clock=lambda: self.now, speaker_ready=lambda: True,
+                     speaker_volume=lambda **how: 0.03)
+        a.poll()
+        self.assertEqual(mw._load()['last_run']['speaker_was'], '3% before the wake-up')
+        self.last_user = self.now + 1
+        self.now += 10
+        self.assertEqual(a.poll(), 'up')
+        self.assertEqual(mw._load()['last_run']['ended'],
+                         '06:40 up, the speaker back at 3% (the music carries on at that)')
+
     def test_the_speaker_is_brought_up_in_the_minutes_before_the_alarm(self):
         # 2026-12-03: reconnecting the Bose took 25 s, the alarm waited 24, and the tone went out on a new link.
         tries, ready = [], [False]
@@ -290,12 +339,46 @@ class MusicTest(unittest.TestCase):
         import preferences
         import spotify_mcp
         with mock.patch.object(preferences, 'read', return_value={'morning_music': 'spotify:playlist:abc'}),                 mock.patch.object(music, 'perform', return_value='') as perform,                 mock.patch.object(spotify_mcp, 'api') as api:
-            mw.start_music()
+            with mock.patch.object(mw, 'spotify_says', return_value='Confirmed: playing'):
+                self.assertEqual(mw.start_music(), 'started spotify:playlist:abc; Confirmed: playing')
         perform.assert_called_once_with('play', 'spotify:playlist:abc')
         api.assert_called_once_with('PUT', '/me/player/shuffle', params={'state': 'false'})
-        with mock.patch.object(preferences, 'read', return_value={}),                 mock.patch.object(music, 'perform', return_value='') as perform:
+        with mock.patch.object(preferences, 'read', return_value={}),                 mock.patch.object(music, 'perform', return_value='') as perform, \
+                mock.patch.object(mw, 'spotify_says', return_value='Confirmed: playing'):
             mw.start_music()
         perform.assert_called_once_with('resume')
+
+    def test_a_play_command_that_was_taken_and_plays_nothing_is_sent_once_more_and_said(self):
+        import music
+        import preferences
+        import spotify_mcp
+        said = iter(['NOT CONFIRMED: Spotify says nothing is playing', 'Confirmed: playing'])
+        with mock.patch.object(preferences, 'read', return_value={'morning_music': 'spotify:playlist:abc'}), \
+                mock.patch.object(music, 'perform', return_value='') as perform, \
+                mock.patch.object(spotify_mcp, 'api'), \
+                mock.patch.object(mw, 'spotify_says', side_effect=lambda: next(said)):
+            result = mw.start_music()
+        self.assertEqual(perform.call_count, 2)
+        self.assertEqual(result, 'started spotify:playlist:abc; Confirmed: playing (after a second try)')
+
+    def test_what_spotify_and_windows_say_after_the_play_command(self):
+        import sound
+        import spotify_mcp
+        playing = {'is_playing': True, 'item': {'name': 'Country Roads'}, 'device': {'name': 'DRACO420'}}
+        bose = {'name': 'Speakers (Bose Micro SoundLink)', 'volume': 70, 'muted': False, 'peak': 0.4}
+        wait = lambda seconds: None
+
+        def says(playback, outputs):
+            with mock.patch.object(spotify_mcp, 'dispatch', side_effect=playback), \
+                    mock.patch.object(sound, 'from_program', return_value=outputs):
+                return mw.spotify_says(sleep=wait)
+        self.assertEqual(says([playing], [bose]), 'Confirmed: Spotify says "Country Roads" is playing on DRACO420, '
+                                                  'and its sound is going to Speakers (Bose Micro SoundLink) at 70%')
+        self.assertEqual(says([{'is_playing': False}, playing], [bose])[:10], 'Confirmed:')   # just opened: asked twice
+        self.assertEqual(says([{'is_playing': False}] * 2, [bose]), 'NOT CONFIRMED: Spotify says nothing is playing')
+        silent = says([playing], [dict(bose, peak=0.0)])
+        self.assertTrue(silent.startswith('NOT CONFIRMED') and 'no sound from it is reaching' in silent, silent)
+        self.assertIn('MUTED', says([playing], [dict(bose, muted=True)]))
 
 
 class MorningWindowTest(unittest.TestCase):

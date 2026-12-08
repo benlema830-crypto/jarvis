@@ -28,6 +28,18 @@ The routine, in order (ROUTINE below is the summary Jarvis gives when asked):
      past the fifth, up to MAX_IN_BED. Seen asleep, the lights are switched on again, the speaker is turned
      up a step each time, and from the third nudge the iPhone gets an alert. The speaker's volume is put
      back when the wake-up ends. No camera: five nudges, as before.
+  6. The alarm checks that it is heard (asked for 2026-12-08). That morning every step above was recorded as
+     done and the owner heard nothing at all, not the tone, the briefing or the music, until they unlocked the PC
+     two hours later; music was playing from then on. Tried the same day with the owner in the room: Spotify,
+     already open or freshly opened, is heard with the PC locked and with the screens off as well, so the lock
+     alone is not the cause. What silenced a PC that Home Assistant had woken from sleep with nobody there was
+     not found; the owner did not want the PC put to sleep for a test that day. So the alarm now listens for
+     itself: the room camera's microphone reads the room just before the ring and for two minutes after it
+     (listen), and a room that did not get louder sends the iPhone a critical alert and records what the PC's
+     outputs were doing. After the play command, start_music reads back what Spotify says and where Windows is
+     sending its sound. The record also keeps what the speaker's volume was before the wake-up, and when and why
+     the wake-up ended, because the volume is put back then and the music carries on at it. HEARD_DB is a guess
+     until a real alarm has been measured: the tone measured about 17 dB above music on 2026-12-03.
 Each run's results are saved in data/morning-wakeup.json ("last_run") and shown by self_check.
 """
 import datetime
@@ -53,6 +65,10 @@ WAKE_VOLUME = 0.7                # the speaker's own volume is raised to at leas
 PHONE_AFTER = 2                  # still asleep at this nudge (counted from 0): the iPhone gets an alert too
 PREPARE_SECONDS = (90, 300)      # the speaker is reconnected this long before the alarm
 LEFT_ROOM_SECONDS = 120          # the room empty this long counts as up
+HEARD_DB = 8                     # the room this much louder than just before the ring counts as heard (a guess, see 6.)
+LISTEN = (12, 8)                 # after the ring: how many readings of the room, and the seconds between them
+MUSIC_SETTLE = 6                 # seconds after the play command before Spotify is asked what it is doing
+SPOTIFY = 'Spotify.exe'
 FAN = 'fan.bedroom_fan'
 LIGHTS = ['light.ceiling_light', 'light.bedroom_lamp']
 PHONE = 'mobile_app_jarvis'      # Home Assistant notify service for the owner's iPhone
@@ -63,7 +79,9 @@ ROUTINE = ("Weekdays (Mon-Fri), at 6:00 unless the owner asked for another time 
            "reached), then Spotify plays the Jarvis Morning playlist, with up to five nudges three minutes apart "
            "until the owner is up, each one louder. Before each nudge the room camera looks at the bed: an empty bed ends "
            "them, and while it still sees the owner in bed they carry on, up to ten, with the lights switched back "
-           "on, the speaker turned up and an alert to the iPhone.")
+           "on, the speaker turned up and an alert to the iPhone. The alarm also listens for itself through the room "
+           "camera's microphone: if the room is no louder after the ring than before it, the iPhone gets an alert, "
+           "and the run's record says what was heard and where the PC's sound was going.")
 # After the briefing: preferences "morning_music" is a Spotify link or a music command ("play my Morning
 # playlist"); unset means resume whatever Spotify last played.
 DEFAULT_MUSIC = 'resume'
@@ -294,8 +312,11 @@ def nudge_prompt(n, now, bed=None):
 class Alarm:
     def __init__(self, put, read_state, call_service, briefing, idle_seconds=None, last_user_turn=None,
                  clock=time.time, speaker_ready=None, bed_state=None, after_ring=None, speaker_volume=None,
-                 wake_output=None, on_wake=None):
+                 wake_output=None, on_wake=None, room_sound=None, pc_sound=None):
         self.put, self.read_state, self.call_service = put, read_state, call_service
+        self.room_sound = room_sound     # () -> how loud the room is in dB through the camera's microphone, or None
+        self.pc_sound = pc_sound         # () -> one line saying what each of the PC's outputs is set to
+        self.quiet, self.listener, self.sleep = None, None, time.sleep
         self.wake_output = wake_output   # () -> another speaker to wake them on (the projector's, when it is on), or ""
         self.on_wake = on_wake           # called as the alarm rings: the wall shows the morning
         self.output = presence_greeting.SPEAKER
@@ -346,21 +367,69 @@ class Alarm:
             return
         try:
             before = self.speaker_volume(at_least=at_least)
-            if self.volume_before is None:
+            if self.volume_before is None and before is not None:
                 self.volume_before = before
+                self.saved.setdefault('last_run', {})['speaker_was'] = f"{before:.0%} before the wake-up"
         except Exception as e:
             print(f"(Morning wake-up: the speaker's volume could not be raised: {e})", flush=True)
 
     def _end(self, result):
         """The wake-up is over: the speaker goes back to the volume it had."""
         self.woke_at, self.in_bed = None, False
+        ended = f"{datetime.datetime.fromtimestamp(self.clock()):%H:%M} {result}"
         if self.speaker_volume and self.volume_before is not None:
             try:
                 self.speaker_volume(level=self.volume_before)
+                ended += f", the speaker back at {self.volume_before:.0%} (the music carries on at that)"
             except Exception:
                 pass
         self.volume_before = None
+        self.saved.setdefault('last_run', {})['ended'] = ended
+        _save(self.saved)
+        print(f"(Morning wake-up over: {ended})", flush=True)
         return result
+
+    def _room_level(self):
+        try:
+            return self.room_sound()
+        except Exception:
+            return None
+
+    def listen(self, sleep=None):
+        """Is the alarm heard in the room? Reads the room through the camera's microphone until it is HEARD_DB
+        louder than it was just before the ring, for about two minutes. Never heard: the iPhone gets a critical
+        alert, and what the PC's outputs were doing is kept with the run. The answer, also saved as "heard"."""
+        run = self.saved.setdefault('last_run', {})
+        sleep = sleep or self.sleep
+        loudest = None
+        if self.quiet is not None:
+            for n in range(LISTEN[0]):
+                sleep(LISTEN[1])
+                level = self._room_level()
+                if n == 0 or level is None:      # the first reading only starts the stream again
+                    continue
+                loudest = level if loudest is None else max(loudest, level)
+                if loudest - self.quiet >= HEARD_DB:
+                    break
+        if self.quiet is None or loudest is None:
+            run['heard'] = "not checked: the room camera's microphone gave no reading"
+        elif loudest - self.quiet >= HEARD_DB:
+            run['heard'] = (f"Confirmed: the room got {loudest - self.quiet:.0f} dB louder "
+                            f"({self.quiet:.0f} dB before the ring, {loudest:.0f} dB after)")
+        else:
+            run['heard'] = (f"NOT CONFIRMED: the room stayed as quiet as before the ring "
+                            f"({self.quiet:.0f} dB before, {loudest:.0f} dB at its loudest after)")
+            if self.pc_sound:
+                try:
+                    run['pc_sound'] = str(self.pc_sound())
+                except Exception as e:
+                    run['pc_sound'] = f"could not be read: {e}"
+            if 'phone_alert' not in run:     # not twice in a minute; a sleeper's own alert still comes later
+                run['heard_alert'] = self._phone("Jarvis's alarm is playing on the PC, but the room camera can't "
+                                                 "hear it, so this is the backup.")
+        _save(self.saved)
+        print(f"(Alarm heard in the room? {run['heard']})", flush=True)
+        return run['heard']
 
     def _phone(self, message):
         return self._step('notify', PHONE, {
@@ -379,6 +448,10 @@ class Alarm:
                 return 'not home'
         except Exception:
             pass  # can't tell: better to ring than to let them oversleep
+        warm = None
+        if self.room_sound:      # start the camera's stream now, so the quiet reading below is quick and fresh
+            warm = threading.Thread(target=self._room_level, daemon=True, name='alarm-ear')
+            warm.start()
         run['fan'] = self._step('fan', 'turn_off', {'entity_id': FAN})
         run['lights'] = self._step('light', 'turn_on', {'entity_id': LIGHTS, 'brightness_pct': 100})
         ready = True
@@ -418,9 +491,16 @@ class Alarm:
             except Exception as e:
                 run['wall'] = f'failed: {e}'
             _save(self.saved)
+        self.quiet = None
+        if warm:                 # the room as it is with the fan off and nothing playing yet
+            warm.join(30)
+            self.quiet = self._room_level()
         self.put({'label': 'Morning wake-up', 'alarm': RING[0], 'alarm_peak': RING[1],
                   'output': self.output, 'prompt': wake_prompt(now, briefing),
                   'after': lambda _: self.play_music()})
+        if self.room_sound:
+            self.listener = threading.Thread(target=self.listen, daemon=True, name='alarm-listen')
+            self.listener.start()
         return 'woke'
 
     def _step(self, domain, service, data):
@@ -533,8 +613,40 @@ def start_music():
     if problem:
         print(f"(Morning music didn't start: {problem})", flush=True)
         return f'failed: {problem}'
-    print(f"(Morning music started: {command})", flush=True)
-    return f'started {command}'
+    said = spotify_says()
+    if said.startswith('NOT'):   # the play command was taken and nothing plays: once more, as a person would
+        retry = music.perform('play', command) if command.startswith('spotify:') else music.perform('resume')
+        said = spotify_says() + (f' (after a second try; that one said: {retry})' if retry else ' (after a second try)')
+    result = f'started {command}; {said}'
+    print(f"(Morning music {result})", flush=True)
+    return result
+
+
+def spotify_says(settle=MUSIC_SETTLE, sleep=time.sleep):
+    """A few seconds after the play command: what Spotify says it is doing, and where Windows is sending its
+    sound. "Confirmed: ..." only when both agree that music is leaving the PC. Whether the room hears it is the
+    alarm's own listening (Alarm.listen): Windows' meter still moves with the speaker at 3% or switched off."""
+    import sound
+    import spotify_mcp
+    sleep(settle)
+    try:
+        now = spotify_mcp.dispatch('spotify_playback', {})
+        if not now.get('is_playing'):
+            sleep(settle)    # a Spotify that has just opened says "nothing" for a few seconds first
+            now = spotify_mcp.dispatch('spotify_playback', {})
+    except Exception as e:
+        return f'NOT CONFIRMED: Spotify could not be asked ({e})'
+    if not now.get('is_playing'):
+        return 'NOT CONFIRMED: Spotify says nothing is playing'
+    playing = f"Spotify says \"{(now.get('item') or {}).get('name', '?')}\" is playing on {(now.get('device') or {}).get('name', '?')}"
+    try:
+        outputs = [o for o in sound.from_program(SPOTIFY) if o['peak'] > 0]
+    except Exception as e:
+        return f'NOT CONFIRMED: {playing}, but Windows could not be asked where its sound goes ({e})'
+    if not outputs:
+        return f'NOT CONFIRMED: {playing}, but no sound from it is reaching any of the PC\'s outputs'
+    where = ', '.join(f"{o['name']} at {o['volume']}%" + (' MUTED' if o['muted'] else '') for o in outputs)
+    return f'Confirmed: {playing}, and its sound is going to {where}'
 
 
 def describe(state=None):
@@ -573,7 +685,7 @@ def _save(state):
 
 
 def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None, speaker_volume=None,
-          wake_output=None, on_wake=None):
+          wake_output=None, on_wake=None, room_sound=None, pc_sound=None):
     """Run the weekday alarm in the background. False when Home Assistant isn't configured.
     speaker_ready() says whether the Bose is connected (re-checking Bluetooth devices). bed_state() is the
     room camera's look at the bed before each nudge. speaker_volume(at_least=) turns the Bose up and returns
@@ -591,7 +703,8 @@ def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None, spe
     alarm = Alarm(put, lambda entity: home_assistant._api('GET', f'/api/states/{entity}'),
                   lambda domain, service, data: home_assistant._api('POST', f'/api/services/{domain}/{service}', data),
                   briefing, idle, last_user_turn, speaker_ready=speaker_ready, bed_state=bed_state,
-                  after_ring=_sync_quietly, speaker_volume=speaker_volume, wake_output=wake_output, on_wake=on_wake)
+                  after_ring=_sync_quietly, speaker_volume=speaker_volume, wake_output=wake_output, on_wake=on_wake,
+                  room_sound=room_sound, pc_sound=pc_sound)
 
     def loop():
         awake = False

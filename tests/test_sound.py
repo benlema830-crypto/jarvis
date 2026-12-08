@@ -57,6 +57,17 @@ class Speakers(Room):
         self.assertTrue(said.startswith(f"Outputs: {BOSE} 8% (the PC's sound plays here)"))
         self.assertIn(f"{HEADSET} 50% (your voice plays here)", said)
 
+    def test_where_one_programs_sound_is_going_and_how_loud_at_its_loudest(self):
+        # 2026-12-08: the morning's music was "started" and nobody could say whether any of it had left the PC.
+        readings = iter([[(BOSE, 0.0)], [(BOSE, 0.41), (PROJECTOR, 0.0)], [(BOSE, 0.2)]])
+        with mock.patch.object(sound, "_sessions", lambda program: next(readings)):
+            found = sound.from_program("Spotify.exe", readings=3, gap=0)
+        self.assertEqual(found[0], {"name": BOSE, "volume": 8, "muted": False, "default": True, "voice": False,
+                                    "peak": 0.41})
+        self.assertEqual((found[1]["name"], found[1]["peak"]), (PROJECTOR, 0.0))     # a stream open, and silent
+        with mock.patch.object(sound, "_sessions", lambda program: []):
+            self.assertEqual(sound.from_program("Spotify.exe", readings=1, gap=0), [])
+
     def test_the_volume_with_no_speaker_named_is_where_the_pcs_sound_plays(self):
         said = sound.set("", change=15, voice=VOICE)
         self.assertEqual((self.level(BOSE), self.level(HEADSET)), (23, 50))      # not the headset his voice uses

@@ -109,6 +109,48 @@ def _work(device, level, change, mute, voice):
     return after, next(item for item in after if item["name"] == target["name"]), before
 
 
+def _sessions(program):
+    """(output's name, loudest moment 0 to 1) for every stream the program has open on a live output."""
+    import psutil
+    from comtypes import CLSCTX_ALL
+    from pycaw.pycaw import IAudioMeterInformation, IAudioSessionControl2, IAudioSessionManager2
+    wanted = program.casefold()
+    pids = {p.pid for p in psutil.process_iter(["name"]) if (p.info["name"] or "").casefold() == wanted}
+    found = []
+    for device in _devices()[0]:
+        manager = device._dev.Activate(IAudioSessionManager2._iid_, CLSCTX_ALL, None).QueryInterface(IAudioSessionManager2)
+        sessions = manager.GetSessionEnumerator()
+        for index in range(sessions.GetCount()):
+            session = sessions.GetSession(index)
+            if session.QueryInterface(IAudioSessionControl2).GetProcessId() in pids:
+                found.append((device.FriendlyName, session.QueryInterface(IAudioMeterInformation).GetPeakValue()))
+    return found
+
+
+def _from_program(program, readings, gap):
+    import time
+    loudest = {}
+    for n in range(readings):
+        if n:
+            time.sleep(gap)
+        for name, peak in _sessions(program):
+            loudest[name] = max(loudest.get(name, 0.0), peak)
+    live, default = _devices()
+    levels = {item["name"]: item for item in (_read(d, default, "") for d in live)}
+    return [dict(levels[name], peak=round(peak, 2)) for name, peak in loudest.items() if name in levels]
+
+
+def from_program(program, readings=4, gap=0.7):
+    """Where one program's sound is going right now ("Spotify.exe"): for each output it has a stream on, the
+    output's name, volume, muted and default as in outputs(), and `peak`, the loudest moment over a few readings
+    (0 is silence, 1 is full). An empty list: the program is making no sound on any output.
+
+    Asked for 2026-12-08: the morning's music was "started" and nobody could say afterwards whether any of it had
+    left the PC. This is Windows' own meter, read before the speaker's volume: a peak with the volume at 3% or the
+    speaker switched off still shows here, so it says the PC is sending sound, not that the room hears it."""
+    return _thread.submit(_from_program, program, readings, gap).result(readings * gap + 8)
+
+
 def outputs(voice=""):
     """Every live output: name, volume 0 to 100, muted, default (the PC's sound plays through it) and voice
     (Jarvis speaks through it; `voice` is the name of his output, empty when he uses the default)."""

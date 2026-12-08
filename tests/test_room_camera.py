@@ -34,6 +34,31 @@ def jpeg(size=(2880, 1616)):
     return buf.getvalue()
 
 
+class EarTest(unittest.TestCase):
+    """2026-12-08: the alarm asks the camera's microphone whether the room can hear it."""
+
+    def heard(self, stderr, ffmpeg="ffmpeg"):
+        done = mock.Mock(stderr=stderr)
+        with mock.patch.object(room_camera.shutil, "which", return_value=ffmpeg), \
+                mock.patch.object(room_camera, "_stream_address", return_value="http://ha/stream"), \
+                mock.patch.object(room_camera.subprocess, "run", return_value=done) as run:
+            return room_camera.loudness(), run
+
+    def test_the_rooms_level_is_read_from_a_few_seconds_of_the_stream(self):
+        level, run = self.heard(b"[Parsed_volumedetect_0 @ 0a] mean_volume: -63.2 dB\n[x] max_volume: -34.8 dB\n")
+        self.assertEqual(level, -63.2)
+        command = run.call_args[0][0]
+        self.assertIn("volumedetect", command)
+        self.assertIn("-vn", command)             # the sound only
+
+    def test_no_sound_to_read_is_none_not_a_number(self):
+        self.assertIsNone(self.heard(b"Server returned 404 Not Found\n")[0])     # privacy mode, or unreachable
+        self.assertIsNone(self.heard(b"", ffmpeg=None)[0])
+        with mock.patch.object(room_camera.shutil, "which", return_value="ffmpeg"), \
+                mock.patch.object(room_camera, "_stream_address", side_effect=OSError("Home Assistant is away")):
+            self.assertIsNone(room_camera.loudness())
+
+
 class LookTest(unittest.TestCase):
     def setUp(self):
         room_camera._aimed = ("room", 0.0)   # resting on the whole room, as the camera does when left alone

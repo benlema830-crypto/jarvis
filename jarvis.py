@@ -1761,6 +1761,7 @@ def main():
                             speaker_ready=bedroom_speaker_ready,
                             speaker_volume=bedroom_speaker_volume,
                             wake_output=projector_speakers, on_wake=morning_on_the_wall,
+                            room_sound=room_camera.loudness, pc_sound=lambda: __import__("sound").describe(),
                             bed_state=lambda: room_camera.bed_state(confirm_empty=True)):
         print(f"Wake-up armed. {morning_wakeup.plan()}", flush=True)
     try:

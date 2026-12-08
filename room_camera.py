@@ -487,6 +487,27 @@ def _stream_address():
     return url + asyncio.run(ask())
 
 
+def loudness(seconds=4):
+    """How loud the room is, heard through the camera's own microphone: the mean level of a few seconds of its
+    stream in dB, where 0 is as loud as the microphone goes. A quiet room read -63 on 2026-12-08. None when the
+    room can't be heard (no ffmpeg, the camera unreachable or in its privacy mode).
+
+    Home Assistant hands the stream out in pieces, so a reading is a few seconds old, and the first one after a
+    pause can be older still: when the moment matters, read once to start the stream and use the next one."""
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        return None
+    try:
+        heard = subprocess.run([ffmpeg, '-hide_banner', '-nostats', '-i', _stream_address(), '-t', str(int(seconds)),
+                                '-vn', '-af', 'volumedetect', '-f', 'null', '-'],
+                               capture_output=True, timeout=seconds + 60, stdin=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+    except Exception:
+        return None
+    level = re.search(r'mean_volume:\s*(-?[\d.]+) dB', heard.stderr.decode('utf-8', 'replace'))
+    return float(level.group(1)) if level else None
+
+
 def clip(now, seconds=CLIP_SECONDS):
     """Record the next `seconds` of the camera's stream, upright, as an MP4. Its path, or None when it can't."""
     ffmpeg = shutil.which('ffmpeg')
