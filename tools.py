@@ -165,8 +165,11 @@ def night_work_mode(action: str) -> str:
     let the agents finish". The ears sometimes hear it as "network mode". It is one call: don't also call
     pc_lights, projector, home_control or night_mode for it, and never sleep_computer.
 
-    It ends when asked, five minutes before the morning alarm, or at 9:30 AM; the desk and the projector then go
-    back to how they were. It does not put the PC to sleep when the work is done.
+    When the work is done it hands over to night mode by itself: half an hour after the last of it (your own
+    agents and jobs, and any Claude Code or Codex session on this PC), night mode goes on and the PC sleeps. If
+    no work is ever seen, the PC stays awake. Otherwise it ends when asked, five minutes before the morning
+    alarm, or at 9:30 AM; the desk and the projector then go back to how they were. The result and status say
+    which work it sees: pass that on, so they know what the PC is waiting for.
 
     Args:
         action: on, off or status.

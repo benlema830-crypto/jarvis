@@ -31,6 +31,7 @@ AUTOMATION = {
                    "Jarvis, who watches the switch, turns off the projector, the monitor strips, the PC's own "
                    "lights and the screens, and keeps the PC awake so running agents finish; he puts them back "
                    "when the switch goes off, and switches it off himself five minutes before the morning alarm. "
+                   "When the work is done he switches night mode on, and the PC sleeps. "
                    "9:30 ends it if nothing ended it earlier. Built by scripts/bedroom_night_work_mode.py.",
     'triggers': [
         {'trigger': 'state', 'entity_id': WORK, 'from': 'off', 'to': 'on', 'id': 'start'},
@@ -54,7 +55,8 @@ SCRIPT = {
     'mode': 'single',
     'description': "Turn on bedroom Night Work Mode: room lights off, and Jarvis (within a few seconds) turns off "
                    "the projector, the desk lights and the screens while the PC stays awake for running agents. "
-                   "Ends five minutes before the morning alarm, at 9:30, or when switched off.",
+                   "Night mode takes over when the work is done. Ends five minutes before the morning alarm, at 9:30, "
+                   "or when switched off.",
     'sequence': [{'action': 'input_boolean.turn_on', 'target': {'entity_id': WORK}}],
 }
 

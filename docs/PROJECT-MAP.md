@@ -759,8 +759,11 @@ What was added the same evening (the owner: "do everything"), each tried on the 
   seconds and does the rest: the projector dark (room.py, holder `work`), screen sync stopped, the strips, the
   keyboard and PC lights and both monitors off, Windows told the system is needed, and a hold on `"pc"` in
   room.py so the empty-room rule does not sleep it. What the desk was like is kept in `data/night-work.json` and
-  put back when it ends: when asked, five minutes before the morning alarm, at 9:30, or once the PC has slept
-  after all. It never puts the PC to sleep itself.
+  put back when it ends: when asked, five minutes before the morning alarm, at 9:30, or once the PC has slept.
+  When the work is done night mode takes over: once work has been seen and half an hour passes without any
+  (Jarvis's own running work, and any Claude Code or Codex session log under `~/.claude/projects` or
+  `~/.codex/sessions` written in that time) and nobody is at the keyboard, it switches night mode's switch on
+  and night mode sleeps the PC. With no work ever seen, the PC stays awake.
 - A text wakes the PC (2026-12-05): Home Assistant reads Telegram's count of messages waiting for Jarvis's bot
   every 15 seconds (`sensor.jarvis_texts_waiting`, a scrape entry on getWebhookInfo; it does not take the
   messages) and automation `jarvis_text_wakes_pc` sends the wake packets when one waits. On waking, Jarvis's

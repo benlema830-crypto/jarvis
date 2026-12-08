@@ -43,7 +43,7 @@ class Bedroom(unittest.TestCase):
 
     def setUp(self):
         self.now = T0
-        self.states = {night_work.SWITCH: ["off", T0 - 3600], "light.ceiling_light": ["on", T0], "light.bedroom_lamp": ["on", T0],
+        self.states = {night_work.SWITCH: ["off", T0 - 3600], night_work.NIGHT: ["off", T0 - 3600], "light.ceiling_light": ["on", T0], "light.bedroom_lamp": ["on", T0],
                        night_work.DESK: ["on", T0]}
         self.answers = True         # Home Assistant answers
         self.takes = True           # and its switch takes what it is told
@@ -53,12 +53,15 @@ class Bedroom(unittest.TestCase):
         self.projector = Projector()
         self.work = []
         self.alarm = None
+        self.log = (0.0, "")        # (when, where) the newest agent session log was written
+        self.idle = 8 * 3600.0      # nobody has touched the keyboard for hours
         for owner, name, value in (
                 (night_work, "_home", self.home), (night_work, "_read", lambda: dict(self.saved)),
                 (night_work, "_write", lambda data: (self.saved.clear(), self.saved.update(data))),
                 (night_work, "_working", lambda: list(self.work)), (night_work, "_kept_awake", lambda wait=8: True),
                 (night_work, "_alarm", lambda now: self.alarm),
                 (night_work, "_clock", lambda: self.now),
+                (night_work, "_newest_log", lambda: self.log), (night_work, "_idle", lambda: self.idle),
                 (room, "_read", lambda: {k: dict(v) for k, v in self.held.items()}),
                 (room, "_write", lambda data: (self.held.clear(), self.held.update(data))),
                 (room, "DEVICES", {"projector": self.projector, "pc": room.PC()}),
@@ -320,6 +323,126 @@ class HowItEnds(Bedroom):
         night_work.control("off")
         self.look(night_work.RELIGHT_FOR + 60)
         self.assertNotIn("relight", self.saved)
+
+
+class TheWorkIsDone(Bedroom):
+    """Night mode takes over once the work has ended, and never before."""
+
+    def night(self):
+        return self.states[night_work.NIGHT][0]
+
+    def wait(self, minutes):
+        """That long passes, a look every minute. What the looks decided, without the Nones."""
+        decided = []
+        for _ in range(minutes):
+            self.now += 60
+            self.watch.last = self.now          # awake the whole time: no gap between looks
+            decided.append(self.watch.look())
+        return [d for d in decided if d]
+
+    def test_an_agent_of_jarvis_finishing_hands_over_after_the_quiet_time(self):
+        self.work = ["the Builder agent"]
+        night_work.control("on")
+        self.assertEqual(self.wait(90), [])                    # at work for an hour and a half: nothing
+        self.work = []
+        self.assertEqual(self.wait(29), [])
+        self.assertEqual(self.night(), "off")
+        self.assertEqual(self.wait(2), ["handed over"])
+        self.assertEqual(self.night(), "on")
+        self.assertEqual(self.states[night_work.SWITCH][0], "on")       # this mode ends when the PC has slept
+        self.assertEqual(self.projector.shows, "dark")                  # nothing is lit up on the way
+        self.assertIn("the last was the Builder agent", self.said[-1])
+        self.assertEqual(self.wait(5), [])                              # asked once
+
+    def test_an_agent_session_jarvis_did_not_start_counts_as_work(self):
+        night_work.control("on")
+        for _ in range(60):                                    # Claude Code in a terminal, writing its log as it goes
+            self.log = (self.now, "a Claude Code session (C--Users-Lemab-Jarvis)")
+            self.assertEqual(self.wait(1), [])
+        self.assertEqual(self.wait(28), [])                    # its last line was written a minute before the loop ended
+        self.assertEqual(self.wait(2), ["handed over"])
+        self.assertIn("a Claude Code session", self.said[-1])
+
+    def test_no_work_ever_seen_the_pc_stays_awake_all_night(self):
+        self.log = (T0 - 60, "a Claude Code session (old)")    # written before the mode went on
+        night_work.control("on")
+        self.assertEqual(self.wait(6 * 60), [])
+        self.assertEqual(self.night(), "off")
+
+    def test_jarvis_answering_the_request_is_not_work(self):
+        night_work.control("on")
+        self.log = (T0 + 30, "a Claude Code session (C--Users-Lemab-Jarvis)")
+        self.assertEqual(self.wait(3 * 60), [])
+        self.assertEqual(self.night(), "off")
+
+    def test_work_that_starts_again_starts_the_quiet_time_again(self):
+        self.work = ["the Builder agent"]
+        night_work.control("on")
+        self.wait(5)
+        self.work = []
+        self.wait(20)
+        self.work = ["an away job"]
+        self.wait(5)
+        self.work = []
+        self.assertEqual(self.wait(29), [])
+        self.assertEqual(self.wait(2), ["handed over"])
+
+    def test_someone_at_the_keyboard_holds_it_off(self):
+        self.work = ["the Builder agent"]
+        night_work.control("on")
+        self.wait(2)
+        self.work = []
+        self.idle = 30.0
+        self.assertEqual(self.wait(60), [])
+        self.idle = 3600.0
+        self.assertEqual(self.wait(2), ["handed over"])
+
+    def test_night_mode_not_taking_is_tried_again(self):
+        self.work = ["the Builder agent"]
+        night_work.control("on")
+        self.wait(2)
+        self.work = []
+        self.wait(29)
+        self.answers = False
+        self.wait(5)
+        self.assertNotIn("handed", self.saved)
+        self.answers = True
+        self.assertEqual(self.wait(2), ["handed over"])
+
+    def test_the_answer_and_the_status_say_what_will_happen(self):
+        self.work = ["the Builder agent"]
+        said = night_work.control("on")
+        self.assertIn("the Builder agent keeps running", said)
+        self.assertIn("30 minutes pass without any, night mode takes over", said)
+        self.wait(3)
+        self.assertIn("Work was last seen 0 minutes ago (the Builder agent)", night_work.control("status"))
+        self.work = []
+        self.wait(31)
+        self.assertIn("night mode was switched on", night_work.control("status"))
+
+    def test_with_nothing_seen_the_answer_says_it_stays_awake(self):
+        said = night_work.control("on")
+        self.assertIn("no work is running on it that can be seen from here", said)
+        self.assertIn("if none is ever seen, the PC stays awake", said)
+        self.wait(3)
+        self.assertIn("No work has been seen since it went on", night_work.control("status"))
+
+
+class TheSessionLogs(unittest.TestCase):
+    def test_the_newest_log_is_found_in_any_folder(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            claude, codex = Path(folder) / ".claude" / "projects", Path(folder) / ".codex" / "sessions"
+            for path, at in ((claude / "C--Jarvis" / "a.jsonl", 1000), (claude / "C--Hobbes" / "sub" / "b.jsonl", 3000),
+                             (codex / "2026" / "12" / "07" / "rollout.jsonl", 2000), (claude / "C--Jarvis" / "notes.md", 9000)):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}", encoding="utf-8")
+                os.utime(path, (at, at))
+            with mock.patch.object(night_work, "AGENT_LOGS", (claude, codex)):
+                self.assertEqual(night_work._newest_log(), (3000.0, "a Claude Code session (C--Hobbes)"))
+            with mock.patch.object(night_work, "AGENT_LOGS", (codex, Path(folder) / "missing")):
+                self.assertEqual(night_work._newest_log(), (2000.0, "a Codex session (2026)"))
 
 
 class TheOtherFeatures(Bedroom):

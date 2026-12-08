@@ -24,7 +24,16 @@ picture. The room lights stay as they are, as with night mode. It ends:
   - when the PC has been asleep after all (sleep_computer, night mode asked for later): its point is gone, and
     whatever woke the PC finds the desk as it was.
 
-It does not put the PC to sleep when the work is done: that was not asked for.
+When the work is done, night mode takes over (asked for the same night, after "it does not put the PC to sleep
+once the agents finish ... if you'd like it to hand over to night mode when the work is done, say so": "do that").
+Work is what Jarvis runs himself (tools.running_work) and any agent session elsewhere on the PC: Claude Code and
+the Codex CLI append to one log file per session as they work, so a log written lately is a session at work.
+Measured 2026-12-07: processor time can't tell them apart (five Claude Code processes each used 0.1 to 0.8
+CPU-seconds in 40 seconds, working or idle), and that night four sessions were at work that Jarvis had not
+started. Once work has been seen while the mode is on and then QUIET seconds pass with none, and nobody is at the
+keyboard, Home Assistant's night mode switch is turned on: night mode sleeps the PC as it always does, and this
+mode ends when the PC wakes. If no work is ever seen, the PC is left awake until morning: something may be
+running that can't be seen from here (the Codex app keeps no such log), and sleep would stop it.
 """
 import datetime
 import json
@@ -40,12 +49,20 @@ WATCH_EVERY = 5                     # seconds between looks at the switch
 SLEPT_GAP = 30                      # the clock moved this far between two looks: the PC was asleep
 BEFORE_ALARM = 5 * 60               # it ends this long before the alarm (morning_wakeup wakes a sleeping PC then too)
 RELIGHT_FOR = 10 * 60               # a projector that didn't answer when the mode ended is asked again this long
+NIGHT = "input_boolean.night_mode"  # switched on when the work is done: night_mode.py takes it from there
+QUIET = 30 * 60                     # no work for this long is "done". An agent's command can run ten minutes
+                                    # without a line written and a background run longer; awake too long costs
+                                    # little, asleep too early stops the work
+CHECK_WORK_EVERY = 60               # seconds between looks at what is running
+OWN_REPLY = 2 * 60                  # a log written this soon after the mode went on is Jarvis answering the request
+AGENT_LOGS = (Path.home() / ".claude" / "projects", Path.home() / ".codex" / "sessions")
 PATH = Path(__file__).resolve().parent / "data" / "night-work.json"
 
 RULE = ("Night work mode turns off the room lights (presence won't switch them back on), the projector, the strips "
         "behind the monitors, the keyboard and PC lights and both monitors, and keeps the PC awake so running work "
-        "carries on. It ends when asked, five minutes before the morning alarm, at 9:30 AM at the latest, or when "
-        "the PC is put to sleep after all; the desk and the projector then go back to how they were.")
+        "carries on. Half an hour after the last work is done, night mode takes over and the PC goes to sleep; "
+        "if no work is ever seen, the PC stays awake. It ends when asked, five minutes before the morning alarm, "
+        "at 9:30 AM at the latest, or when the PC has slept; the desk and the projector then go back to how they were.")
 
 _lock = threading.RLock()
 _kept = [None]                      # what the watcher last told Windows: True while the system is needed
@@ -274,6 +291,42 @@ def _alarm(now):
     return datetime.datetime.combine(day, at).timestamp() if at else None
 
 
+def _newest_log():
+    """(when, where) the agent session log written last was written: (0, "") when there is none."""
+    newest, where = 0.0, ""
+    for root in AGENT_LOGS:
+        for folder, _folders, files in os.walk(root):
+            for name in files:
+                if name.endswith(".jsonl"):
+                    try:
+                        at = os.stat(os.path.join(folder, name)).st_mtime
+                    except OSError:
+                        continue
+                    if at > newest:
+                        kind = "Claude Code" if ".claude" in root.parts else "Codex"
+                        newest, where = at, f"a {kind} session ({Path(folder).relative_to(root).parts[0] if Path(folder) != root else name})"
+    return newest, where
+
+
+def _idle():
+    """Seconds since a key or the mouse was touched, or None when Windows can't say."""
+    import activity
+    return activity._idle_seconds()
+
+
+def _work(now, saved):
+    """(the latest moment work was seen while the mode was on or None, what it was). Jarvis's own running work
+    counts as now; an agent session elsewhere counts from when its log was last written."""
+    at, what = saved.get("work_at"), saved.get("work") or ""
+    working = _working()
+    if working:
+        at, what = now, "; ".join(working)
+    newest, where = _newest_log()
+    if newest > (saved.get("at") or 0) + OWN_REPLY and newest > (at or 0):
+        at, what = min(newest, now), where
+    return at, what
+
+
 def _kept_awake(wait=8):
     """Windows was told the system is needed. The watcher's thread tells it (it only counts for the thread that
     asks), within one look of the mode going on."""
@@ -293,10 +346,20 @@ def status():
     if on is None:
         return ("Night work mode is unknown: Home Assistant didn't answer, or doesn't have its switch "
                 f"({SWITCH}). " + RULE)
-    when = ""
+    when = work = ""
     if on and since:
         when = " since " + time.strftime("%I:%M %p", time.localtime(since)).lstrip("0")
-    return f"Night work mode is {'on' + when if on else 'off'}. {RULE}"
+    saved = _read()
+    if on and saved.get("on"):
+        at, what = _work(_clock(), saved)
+        if saved.get("handed"):
+            work = " The work was done, so night mode was switched on and the PC is going to sleep."
+        elif at is None:
+            work = " No work has been seen since it went on, so the PC stays awake until the mode ends."
+        else:
+            work = (f" Work was last seen {max(0, round((_clock() - at) / 60))} minutes ago ({what}); after "
+                    f"{QUIET // 60} minutes without any, night mode takes over and the PC sleeps.")
+    return f"Night work mode is {'on' + when if on else 'off'}.{work} {RULE}"
 
 
 def control(action):
@@ -318,11 +381,15 @@ def control(action):
             return " ".join(lines)
         lines = ["Night work mode is on.", _room_dark(), *_apply()]
     working = _working()      # outside the lock: the watcher needs it to tell Windows
-    carries = (f"{'; '.join(working)} keep{'s' if len(working) == 1 else ''} running" if working
-               else "nothing of yours is running on it right now")
+    newest, where = _newest_log()
+    carries = (f"{'; '.join(working)} keep{'s' if len(working) == 1 else ''} running" if working else
+               f"{where} was at work {max(0, round((_clock() - newest) / 60))} minutes ago" if _clock() - newest < QUIET
+               else "no work is running on it that can be seen from here")
     lines.append(f"Confirmed: the PC stays awake, and {carries}." if _kept_awake() else
                  f"NOT CONFIRMED: Windows was not told to keep the PC awake (the watcher isn't running); {carries}.")
-    lines.append("It ends when asked, five minutes before the morning alarm, or at 9:30 AM at the latest.")
+    lines.append(f"Once work has been seen and then {QUIET // 60} minutes pass without any, night mode takes over "
+                 "and the PC goes to sleep; if none is ever seen, the PC stays awake. Otherwise it ends when asked, "
+                 "five minutes before the morning alarm, or at 9:30 AM at the latest.")
     return " ".join(lines)
 
 
@@ -346,6 +413,7 @@ class Watch:
         self.say = say or (lambda line: print(line, flush=True))
         self.last = None            # when the look before ended
         self.slept = False
+        self.next_work = 0.0        # when to look at what is running again
 
     def look(self):
         """One look. What was decided ("on", "off", "ended"), or None when nothing was to decide."""
@@ -388,7 +456,32 @@ class Watch:
             if not applied:
                 self.say(f"(Night work mode: on: {' '.join(_apply())})")
                 return "on"
+            return self._hand_over(now)
+
+    def _hand_over(self, now):
+        """The work is done: night mode takes over. Its switch in Home Assistant is all that is touched; night
+        mode sleeps the PC, and that sleep is what ends this mode."""
+        if now < self.next_work:
             return None
+        self.next_work = now + CHECK_WORK_EVERY
+        saved = _read()
+        if saved.get("handed"):
+            return None
+        at, what = _work(now, saved)
+        if (at, what) != (saved.get("work_at"), saved.get("work") or ""):
+            saved.update(work_at=at, work=what)
+            _write(saved)
+        if at is None or now - at < QUIET:
+            return None
+        idle = _idle()
+        if idle is not None and idle < QUIET:       # someone is at the keyboard: not yet
+            return None
+        _home("POST", "/api/services/input_boolean/turn_on", {"entity_id": NIGHT})
+        saved["handed"] = now
+        _write(saved)
+        self.say(f"(Night work mode: no work for {round((now - at) / 60)} minutes (the last was {what}): night mode "
+                 "is switched on, so the PC goes to sleep)")
+        return "handed over"
 
 
 def start():

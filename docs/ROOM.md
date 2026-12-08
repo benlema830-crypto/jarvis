@@ -80,6 +80,9 @@ hold stops counting the moment the thing is found lit.
   `night_work` (while night work mode is on: its watcher tells Windows, and it holds `"pc"` in `room.py`).
 - `room_power._busy` reads `room.holders("pc")`: the empty-room rule does not sleep a PC a feature holds awake.
   The owner's own asks (`sleep_computer`, night mode) do not read it. A PC that has slept ends night work mode.
+- `night_work` hands over to night mode when the work is done (half an hour without any, counting Jarvis's own
+  running work and any Claude Code or Codex session log on the PC): it switches Home Assistant's
+  `input_boolean.night_mode` on and nothing else, so the sleep is still `night_mode.sleep_pc`.
 - Woken by Home Assistant: a walk-in (`bedroom_pc_wake_on_entry`), a text (`jarvis_text_wakes_pc`), the alarm.
 
 ### Sound output and volume
