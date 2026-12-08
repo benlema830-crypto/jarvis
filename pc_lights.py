@@ -87,6 +87,9 @@ def parse_colours(d):
 
 
 def _rgb_off():
+    """Each device on a connection of its own (rgb_flow.each_device): until 2026-12-07 one connection asked them
+    in turn, the board's headers never answered, and so nothing was switched off while the answer said "off was
+    sent". What it says now is what each device reported after being painted black."""
     stopped = flow_processes()
     for process in stopped:
         try:
@@ -95,32 +98,34 @@ def _rgb_off():
             pass
     psutil.wait_procs(stopped, timeout=3)
     flow = _flow_module()
-    try:
-        rgb = flow.OpenRGB()
-    except OSError:
-        return "Keyboard and PC lights: NOT DONE, the OpenRGB service isn't answering."
-    try:
-        counts = rgb.led_counts()
+
+    def off(rgb, index, leds):
+        """True when the device still reports a colour afterwards; None when it has no lights."""
+        if not leds:
+            return None
         for _ in range(2):                       # twice: the keyboard can drop the first frame after a mode change
-            for index, leds in enumerate(counts):
-                rgb.direct(index)
-                if leds:
-                    rgb.paint(index, leds, (0, 0, 0))
+            rgb.direct(index)
+            rgb.paint(index, leds, (0, 0, 0))
             time.sleep(.3)
-        lit = 0
-        for index, leds in enumerate(counts):
-            rgb.sock.sendall(flow.packet(index, flow.REQUEST_CONTROLLER_DATA))
-            if any(any(colour) for colour in parse_colours(rgb._reply(flow.REQUEST_CONTROLLER_DATA))):
-                lit += 1
-    except (OSError, ConnectionError, struct.error, IndexError):
-        return "Keyboard and PC lights: off was sent, but OpenRGB didn't answer the check afterwards. NOT CONFIRMED."
-    finally:
-        rgb.close()
-    devices = sum(1 for leds in counts if leds)
+        rgb.sock.sendall(flow.packet(index, flow.REQUEST_CONTROLLER_DATA))
+        return any(any(colour) for colour in parse_colours(rgb._reply(flow.REQUEST_CONTROLLER_DATA)))
+    try:
+        seen, devices = flow.each_device(off)
+    except (OSError, ConnectionError, struct.error):
+        return "Keyboard and PC lights: NOT DONE, the OpenRGB service isn't answering."
+    silent = devices - len(seen)
+    dark = sum(1 for lit in seen.values() if lit is False)
+    lit = sum(1 for lit in seen.values() if lit)
+    if not silent and not lit:
+        return f"Keyboard and PC lights: Confirmed off on all {dark} devices (the keyboard, the case and the graphics card)."
+    parts = [f"Confirmed off on {dark} of {devices} devices"] if dark else []
     if lit:
-        return (f"Keyboard and PC lights: NOT CONFIRMED, {lit} of {devices} devices still report a colour after "
-                "being switched off.")
-    return f"Keyboard and PC lights: Confirmed off on all {devices} devices (the keyboard, the case and the graphics card)."
+        parts.append(f"NOT CONFIRMED on {lit}, which still report{'s' if lit == 1 else ''} a colour after being switched off")
+    if silent:
+        parts.append(f"NOT DONE on {silent}, which do{'es' if silent == 1 else ''}n't answer OpenRGB (the board's headers "
+                     "have done this before; restarting the OpenRGB service is what brings them back), so those "
+                     "lights are as they were")
+    return "Keyboard and PC lights: " + "; ".join(parts) + "."
 
 
 def _rgb_on():

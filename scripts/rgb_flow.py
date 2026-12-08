@@ -5,12 +5,20 @@ Hardware rainbow modes on separate devices run at their own speeds and drift apa
 from one clock through the OpenRGB service's SDK server (127.0.0.1:6742). It reconnects if OpenRGB restarts
 and picks up devices that appear later.
 
+A device that doesn't answer is left out and the rest still flow. Found 2026-12-07: the third device (the board's
+headers) had stopped answering OpenRGB, the one connection this used for every device waited on it, and so
+nothing had been painted on the keyboard or the graphics card either; "lights off" (pc_lights) stalled the same
+way. Each device is now first asked on a connection of its own (each_device), and only those that answered are
+painted. A silent one is asked again every ten minutes, not every minute: each unanswered question is one more
+connection OpenRGB is left holding.
+
     pythonw scripts/rgb_flow.py [--period SECONDS] [--brightness 0-100]
 """
 import argparse
 import colorsys
 import socket
 import struct
+import threading
 import time
 
 HOST, PORT = "127.0.0.1", 6742
@@ -18,6 +26,8 @@ FPS = 30
 REQUEST_CONTROLLER_COUNT, REQUEST_CONTROLLER_DATA, SET_CLIENT_NAME = 0, 1, 50
 UPDATE_LEDS, SET_CUSTOM_MODE = 1050, 1100
 RESCAN_SECONDS = 60
+DEVICE_WAIT = 3.0        # seconds one device gets to answer
+SILENT_RETRY = 600       # seconds before a device that didn't answer is asked again
 
 
 def packet(device, kind, data=b""):
@@ -106,6 +116,47 @@ def parse_led_count(d):
     return u16()
 
 
+def each_device(do, wait=DEVICE_WAIT, skip=()):
+    """do(rgb, index, leds) for every OpenRGB device, each on a connection of its own and all at once, so one that
+    never answers holds up nobody else. Returns ({index: what do returned} for the devices that answered, how many
+    devices OpenRGB has). Raises OSError when OpenRGB itself doesn't answer."""
+    first = OpenRGB()
+    try:
+        first.sock.settimeout(wait)
+        first.sock.sendall(packet(0, REQUEST_CONTROLLER_COUNT))
+        devices = struct.unpack("<I", first._reply(REQUEST_CONTROLLER_COUNT))[0]
+    finally:
+        first.close()
+    done = {}
+
+    def one(index):
+        try:
+            rgb = OpenRGB()
+        except OSError:
+            return
+        try:
+            rgb.sock.settimeout(wait)
+            rgb.sock.sendall(packet(index, REQUEST_CONTROLLER_DATA))
+            leds = parse_led_count(rgb._reply(REQUEST_CONTROLLER_DATA))
+            done[index] = do(rgb, index, leds)
+        except (OSError, ConnectionError, struct.error, IndexError):
+            pass
+        finally:
+            rgb.close()
+    workers = [threading.Thread(target=one, args=(index,), daemon=True) for index in range(devices) if index not in skip]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(wait * 3 + 2)
+    return dict(done), devices
+
+
+def answering_counts(skip=()):
+    """Number of LEDs on each controller, in controller order; 0 for one that didn't answer or wasn't asked."""
+    done, devices = each_device(lambda rgb, index, leds: leds, skip=skip)
+    return [done.get(index, 0) for index in range(devices)]
+
+
 def colour(t, period, brightness):
     r, g, b = colorsys.hsv_to_rgb((t / period) % 1.0, 1.0, brightness)
     return round(r * 255), round(g * 255), round(b * 255)
@@ -114,15 +165,17 @@ def colour(t, period, brightness):
 def run(period, brightness):
     while True:
         try:
+            counts = answering_counts()
             rgb = OpenRGB()
-        except OSError:
+        except (OSError, ConnectionError, struct.error):
             time.sleep(5)  # OpenRGB not up yet (just logged in) — keep trying
             continue
         try:
-            counts = rgb.led_counts()
-            for i in range(len(counts)):
-                rgb.direct(i)
+            for i, leds in enumerate(counts):
+                if leds:
+                    rgb.direct(i)
             rescan = time.monotonic() + RESCAN_SECONDS
+            everyone = time.monotonic() + SILENT_RETRY
             while True:
                 c = colour(time.time(), period, brightness)  # wall clock: a restart picks up the same colour
                 for i, leds in enumerate(counts):
@@ -131,11 +184,15 @@ def run(period, brightness):
                 time.sleep(1 / FPS)
                 if time.monotonic() > rescan:  # a device plugged in later joins the flow
                     rescan = time.monotonic() + RESCAN_SECONDS
-                    fresh = rgb.led_counts()
+                    silent = [i for i, leds in enumerate(counts) if not leds]
+                    if time.monotonic() > everyone:
+                        everyone, silent = time.monotonic() + SILENT_RETRY, []
+                    fresh = answering_counts(skip=silent)
                     if fresh != counts:
                         counts = fresh
-                        for i in range(len(counts)):
-                            rgb.direct(i)
+                        for i, leds in enumerate(counts):
+                            if leds:
+                                rgb.direct(i)
         except (OSError, ConnectionError, struct.error):
             rgb.close()
             time.sleep(3)
