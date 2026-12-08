@@ -184,8 +184,8 @@ def sandboxed(command, cwd, timeout=CHECK_TIMEOUT):
     try:
         output, _ = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
+        import process_tree
+        process_tree.kill_tree(process.pid)
         process.communicate()
         return 1, f"The tests were still running after {timeout // 60} minutes, so they were stopped."
     if "windows sandbox failed" in (output or "").lower():

@@ -212,8 +212,8 @@ class Connection:
 
     def close(self):
         if self.proc.poll() is None:
-            subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
-                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            import process_tree
+            process_tree.kill_tree(self.proc.pid)
         for stream in (self.proc.stdin, self.proc.stdout):
             if stream:
                 stream.close()

@@ -192,8 +192,8 @@ class TerminalWorker:
     def _kill(self):
         proc = self._proc
         if proc and proc.poll() is None:
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
-                           creationflags=subprocess.CREATE_NO_WINDOW)
+            import process_tree
+            process_tree.kill_tree(proc.pid)
             if self._sandboxed:
                 import wsl_sandbox
                 wsl_sandbox.stop()  # ending wsl.exe on Windows doesn't promise the Linux side has ended

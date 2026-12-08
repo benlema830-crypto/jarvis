@@ -83,8 +83,8 @@ def _clean_env():
 
 def _kill(proc):
     if proc.poll() is None:
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
+        import process_tree
+        process_tree.kill_tree(proc.pid)
 
 
 def execute(command, folder, seconds, with_openai_key=False):

@@ -247,8 +247,8 @@ def _base():
 
 
 def _stop():
-    subprocess.run(["taskkill", "/IM", EXE.name, "/F"], capture_output=True,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    import process_tree
+    process_tree.kill_named(EXE.name)
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline and _rpc({"command": "serverinfo"}) is not None:
         time.sleep(POLL)

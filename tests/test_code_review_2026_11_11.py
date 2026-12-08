@@ -202,7 +202,7 @@ class AgentBillingGuardTest(unittest.TestCase):
         process.poll.return_value = None
         with mock.patch.object(terminal, "_claude_exe", return_value="claude.exe"), \
                 mock.patch.object(terminal.subprocess, "Popen", return_value=process), \
-                mock.patch.object(terminal.subprocess, "run") as kill, \
+                mock.patch("process_tree.kill_tree") as kill, \
                 mock.patch.object(terminal.hud, "emit"):
             return worker._claude("Do the thing", None), kill
 
@@ -215,7 +215,7 @@ class AgentBillingGuardTest(unittest.TestCase):
         result, kill = self.run_claude("ANTHROPIC_API_KEY")
         self.assertTrue(result["is_error"])
         self.assertIn("won't spend API credits", result["result"])
-        self.assertIn("taskkill", kill.call_args.args[0])
+        kill.assert_called_once_with(1)
 
     def test_the_local_model_is_not_mistaken_for_a_paid_key(self):
         result, kill = self.run_claude("ANTHROPIC_AUTH_TOKEN", env_extra={"ANTHROPIC_BASE_URL": "http://127.0.0.1:11435"})
