@@ -96,7 +96,7 @@ AWAKE - a person is on the bed but sitting up, moving, or holding or looking at 
 UNSURE - the bed is out of view, too dark, or too little of it shows to be sure nobody is in it.
 Run no commands and read no files."""
 
-ROOM_QUESTION = """The attached picture is from a camera on a dresser beside a bed: a wall with a window and a picture, and along the bottom the head of the bed with its pillows. Is a person in the room?
+ROOM_QUESTION = """The two attached pictures are from one camera on a dresser beside a bed. The first looks across the room at a desk with monitors, a desk chair, a bookcase and a window; the second at the window wall, with the head of the bed and its pillows along the bottom. Is a person in the room?
 Answer with exactly one word and nothing else:
 PERSON - a person, or part of one, is visible anywhere: lying in or on the bed (also under the covers, with only a head or a shape showing), sitting in the chair, standing, or on the floor.
 NOBODY - no person is visible anywhere. Bedding, pillows, clothes, a coat over the chair and the people in the pictures on the wall don't count.
@@ -290,18 +290,20 @@ def ask_codex(image, prompt, seconds=90):
         return ''
 
 
-def _judge(question, words):
-    """One picture of the bed aim (the pillow end of the bed) and one question; which of `words` came
-    back, in lower case, or None when the camera or the model can't say. The picture is not kept."""
+def _judge(question, words, views=('bed',)):
+    """One picture of each aim in `views` and one question; which of `words` came back, in lower case, or None
+    when the camera or the model can't say. The pictures are not kept."""
     try:
-        img = _shot('bed')
+        images = [_shot(view) for view in views]
     except Exception:
         return None
-    img.thumbnail((1280, 1280))
     with tempfile.TemporaryDirectory(prefix='jarvis-room-') as folder:
-        path = Path(folder) / 'room.jpg'
-        img.save(path, format='JPEG', quality=85)
-        said = re.search(r'\b(' + '|'.join(words) + r')\b', ask_codex(path, question).upper())
+        paths = []
+        for view, img in zip(views, images):
+            img.thumbnail((1280, 1280))
+            paths.append(Path(folder) / f'{view}.jpg')
+            img.save(paths[-1], format='JPEG', quality=85)
+        said = re.search(r'\b(' + '|'.join(words) + r')\b', ask_codex(paths, question).upper())
     return said.group(1).lower() if said else None
 
 
@@ -318,9 +320,11 @@ def bed_state(confirm_empty=False, wait=15):
 
 
 def anyone():
-    """True when a person is in the bed, the desk chair or on the floor between them; False when nobody is; None
-    when the camera or the model can't say. For someone the presence sensors have lost (room_sense.py)."""
-    return {'person': True, 'nobody': False}.get(_judge(ROOM_QUESTION, ('PERSON', 'NOBODY')))
+    """True when a person is at the desk, in the bed or anywhere else in view; False when nobody is; None when the
+    camera or the model can't say. For someone the presence sensors have lost (room_sense.py, room_power.py).
+    Both aims since 2026-12-08: from the dresser the bed aim no longer shows the desk, and with it alone this
+    answered "nobody" while the owner sat at the desk."""
+    return {'person': True, 'nobody': False}.get(_judge(ROOM_QUESTION, ('PERSON', 'NOBODY'), ('room', 'bed')))
 
 
 # ---------- Privacy mode and the siren ----------

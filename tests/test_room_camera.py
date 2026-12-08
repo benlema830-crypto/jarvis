@@ -153,9 +153,11 @@ class LookTest(unittest.TestCase):
 
     def test_anyone_is_yes_no_or_cant_say(self):
         answers = iter(["PERSON", "Nobody.", "UNSURE", ""])
-        with mock.patch.object(room_camera, "_shot", side_effect=lambda view: Image.new("RGB", (90, 160))), \
-                mock.patch.object(room_camera, "ask_codex", side_effect=lambda path, prompt: next(answers)):
+        with mock.patch.object(room_camera, "_shot", side_effect=lambda view: Image.new("RGB", (90, 160))) as shot, \
+                mock.patch.object(room_camera, "ask_codex", side_effect=lambda path, prompt: next(answers)) as asked:
             self.assertEqual([room_camera.anyone() for _ in range(4)], [True, False, None, None])
+        self.assertEqual([c.args[0] for c in shot.call_args_list[:2]], ["room", "bed"])   # the desk, then the bed
+        self.assertEqual([p.name for p in asked.call_args_list[0].args[0]], ["room.jpg", "bed.jpg"])
         with mock.patch.object(room_camera, "_shot", side_effect=home_assistant.HomeError("privacy mode")):
             self.assertIsNone(room_camera.anyone())
 
