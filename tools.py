@@ -1241,13 +1241,41 @@ def audio_output(action: str, device: str = "") -> str:
 # ---------- Agent mode ----------
 
 @beta_tool(eager_input_streaming=True)
+def press_button(name: str = "", window: str = "") -> str:
+    """Press one button, link, tab or switch by its name, in an open window or in the web page it shows. Direct:
+    about seven seconds, no mouse, and the window need not be in front. Use this, not do_on_computer, whenever
+    one press does it: "skip the ad", "full screen", "unmute", "turn on captions", "go to Live", "close that
+    pop-up", "next episode", "click the first one" (list first, then press it by name).
+
+    It presses only what is already there with a name. It can't type, scroll or press something drawn inside a
+    video or a game, and it refuses anything that reads like paying or sending: for those, and for anything of
+    several steps, use do_on_computer. The answer says exactly what was pressed and whether the page changed.
+
+    Args:
+        name: The words on the control ("skip ad", "full screen", "mute"). Leave empty to get the list of what
+            the window has to press, when you don't know what it is called.
+        window: Words from the window's title or its program ("youtube tv", "chrome", "spotify"). Empty looks
+            through the open windows, the one in front first.
+    """
+    import privacy
+    import ui_tree
+    if not ui_tree.available():
+        return "NOT DONE: the window reader isn't installed on this PC (scripts/setup_agent_desktop.py). Use do_on_computer."
+    try:
+        return privacy.redact(ui_tree.press(name, window))
+    except RuntimeError as error:
+        return f"NOT DONE: {error}".replace("Use the screenshot instead.", "Use do_on_computer.")
+
+
+@beta_tool(eager_input_streaming=True)
 def do_on_computer(task: str) -> str:
     """Operate the PC's screen yourself to get a multi-step task done: clicking, typing and
     working through apps and websites. It runs in the background and you're told when it
     finishes; it asks the user before anything consequential.
 
     Use it for jobs that need the mouse, e.g. "make a Spotify playlist called Focus", "close my
-    YouTube tab". When they want the thing it finds circled, marked, highlighted or pointed at ("find X and
+    YouTube tab". It takes from twenty seconds to minutes: for one press of a named button (skip an advert,
+    full screen, mute, a tab) use press_button, and to pause or play use media_control. When they want the thing it finds circled, marked, highlighted or pointed at ("find X and
     circle it"), say so in the task: it draws the ring itself at the end. You don't get a turn when it finishes
     (its report is read out as it is), so never promise to circle or show something "once it's up" yourself. Never use it just to play, find or control music: the Spotify tools (call_mcp_tool,
     spotify_search then spotify_play with the track, playlist or album URI) do that in the background. For files, folders, system checks, scripts or coding, use terminal_task instead;
@@ -2453,7 +2481,7 @@ def response_style(settings: str = '{}') -> str:
 
 
 TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, movie_night, wall, projector, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
-         look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
+         look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, press_button, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder, set_alarm,
          switch_voice, audio_output, do_on_computer, agent_status, stop_agent, terminal_task,

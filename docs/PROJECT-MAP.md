@@ -573,7 +573,25 @@ or one named by part of its title or program, as lines like `button "Reload" at 
   inside its control for 42 of 43 controls in Chrome (the miss is a control narrower than the scaling step).
   One real run on Sonnet, a read-only question, answered in 5.9 s using the tool. Not tried: a task that clicks
   from the list, and apps that expose nothing (games, canvases), where it says to use the screenshot.
-- Not used: agent-desktop's own clicking and typing by reference, which would bypass those checks.
+- Not used by the screen agent: agent-desktop's own clicking and typing by reference, which would bypass those
+  checks.
+
+### One press by name, and why the reader had stopped working (2026-12-07)
+
+- Every read had been refused since about 2026-11-15: the Codex sandbox gave its Windows group
+  (`CodexSandboxUsers`) access to agent-desktop's folder in the user's profile, and agent-desktop will not work
+  from a folder anyone else can open. The screen agent fell back to screenshots without saying so. It now keeps
+  its files in `vendor/agent-desktop/home`, which `ui_tree._private` opens to this user alone and makes again if
+  a read is refused for that reason.
+- A read went ten levels down, which in Chrome is the toolbar (4 of the YouTube TV page's 42 controls). It now
+  goes to the bottom, in the same 1.4 s, and lists the page's own controls before the browser's.
+- `press_button` (tool) and `ui_tree.press`: one button, link, tab or switch pressed by its name through the
+  accessibility interface, then the window read again to say what changed. For "skip the ad", "full screen",
+  "unmute": the owner asked for "skip ad" five times in a week and each was a screenshot-and-click job. It never
+  presses the reverse of what was asked ("Exit full screen" for "full screen"), an off-limits app, or anything
+  that reads like paying or sending (those go to the screen agent, which asks).
+- Measured on a real page in Edge: 7 s for a press with its check, 2.6 s to be told the name isn't there.
+  Not tried: a real advert on YouTube or YouTube TV.
 
 ## The room camera (2026-12-01)
 
