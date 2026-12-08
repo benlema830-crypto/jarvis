@@ -137,6 +137,26 @@
 </section>
 <div class="menu card" id="moreMenu" role="menu" hidden></div>
 
+<script>
+/* A file of this page that fails to load leaves it half built for good: on 2026-12-07 the corner orb had lost
+   experience.js on some earlier load (the page server restarting under it is the likely moment) and sat there as
+   the whole page squeezed into the orb's small window, until the app was restarted. So a file that doesn't arrive
+   means: load the page again shortly, a few times at most, waiting longer each time. */
+(() => {
+  const KEY = 'jarvis.loadRetries';
+  let failed = false;
+  addEventListener('error', event => {
+    const tag = event.target && event.target.tagName;
+    if (failed || (tag !== 'SCRIPT' && tag !== 'LINK')) return;
+    failed = true;
+    const tries = Number(sessionStorage.getItem(KEY)) || 0;
+    if (tries >= 6) return;
+    sessionStorage.setItem(KEY, tries + 1);
+    setTimeout(() => location.reload(), Math.min(30000, 2000 * 2 ** tries));
+  }, true);
+  window.pageBuilt = () => { if (!failed) sessionStorage.removeItem(KEY); };      // called below the last file
+})();
+</script>
 <script src="/brain.js"></script>
 <script src="/shell-orb.js"></script>
 <script src="/holo.js"></script>
@@ -148,5 +168,6 @@
 <script src="/console.js"></script>
 <script src="/cards.js"></script>
 <script src="/workshop.js"></script>
+<script>pageBuilt();</script>
 </body>
 </html>

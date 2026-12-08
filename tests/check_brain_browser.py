@@ -526,7 +526,7 @@ def serve(with_checks=True):
             if path == "/":
                 script = CHECK if with_checks else '<script>window.EventSource=class {close(){} addEventListener(){}};</script>'
                 return self.send((ROOT / "hud/brain.html").read_text(encoding="utf-8").replace("<head>", "<head>" + script, 1), "text/html")
-            if path in ("/brain.js", "/holo.js", "/shell-orb.js", "/experience.js", "/panels.js", "/modes.js", "/productivity.js", "/automation.js", "/console.js", "/cards.js", "/brain.css"):
+            if path in ("/brain.js", "/holo.js", "/shell-orb.js", "/experience.js", "/panels.js", "/modes.js", "/productivity.js", "/automation.js", "/console.js", "/cards.js", "/workshop.js", "/brain.css"):
                 return self.send((ROOT / "hud" / path[1:]).read_text(encoding="utf-8"), "text/css" if path.endswith(".css") else "text/javascript")
             routes = {
                 "/brain-data": {"nodes": graph_nodes, "links": graph_links, "vault": {"name": "Test Vault", "notes": 3, "unresolved": 0}},

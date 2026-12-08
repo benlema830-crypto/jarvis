@@ -12,7 +12,8 @@ touches the room's shared things.
   to run some (`scripts\run_tests.py tests.test_room`). It fails when a test wrote to the real `data/`.
 - A commit runs the tests that cover its files (`scripts/check_changed.py`, through `scripts/hooks/pre-commit`).
   A new copy of the repository needs `git config core.hooksPath scripts/hooks` once.
-- After a change under `hud/`, also run `tests\check_brain_browser.py`. It is not part of the test run.
+- After a change under `hud/`, also run `tests\check_brain_browser.py` and `tests\check_orb_heals.py`. They need
+  Chrome, so they are not part of the test run.
 - Lint only the files you changed: `ruff check <files>`. `--fix` on the whole repository edits other work.
 - Code is live only after a restart. Use `scripts/restart_jarvis.py`, started without waiting on it
   (`Start-Process .venv\Scripts\pythonw.exe scripts\restart_jarvis.py`), then poll ports 7778 and 7781. Never
