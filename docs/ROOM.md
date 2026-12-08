@@ -29,7 +29,8 @@ hold stops counting the moment the thing is found lit.
 | Monitor strips and screen sync | No | `cinema`, `night_mode`, `lights_out`, `wall`, `jarvis.py` (strips_fit), HA night automation, `screen_sync` tool |
 | PC lights (keyboard, case, card) | No | `night_mode`, `lights_out`, `pc_lights` tool, `scripts/rgb_flow.py` |
 | PC sleep and wake | No | `night_mode`, `room_power`, `sleep_computer` tool; kept awake by `room_power` and `wall`; woken by HA |
-| Sound output and volume | No | `jarvis.py` (speaker ready, sound off projector, alarm), `cinema`, `morning_wakeup`, `remote`, `voice`, `presence_greeting` |
+| Volume of any speaker | In one place: `sound.py` (not under room.py: it is only ever the owner's ask) | `set_volume` and `media_control` tools; `remote.sound` and `morning_wakeup` still set a level their own way |
+| Which speaker the PC plays through | No | `jarvis.py` (speaker ready, sound off projector, alarm), `cinema`, `voice`, `presence_greeting` |
 | Monitors black | No | `cinema` only |
 
 ### Projector picture
@@ -74,6 +75,9 @@ hold stops counting the moment the thing is found lit.
 
 ### Sound output and volume
 
+- `sound.py` (2026-12-07): lists every output, which one the PC's sound plays through and which one Jarvis's voice
+  uses, and sets any of them by name. The `set_volume` and `media_control` tools go through it.
+
 - `jarvis.py` bedroom_speaker_ready: reconnects the Bose and makes it the Windows default.
 - `jarvis.py` sound_off_projector: moves the default back to the Bose when the projector appears.
 - `jarvis.py` projector_speakers: the alarm plays on the projector's speakers when it is lit, at volume 40 or more.
@@ -84,7 +88,8 @@ hold stops counting the moment the thing is found lit.
 
 ## To move next, in this order
 
-1. **Sound output.** Three features set the Windows default device and none knows what the others chose.
+1. **Which speaker the PC plays through.** Three features set the Windows default device and none knows what the
+   others chose. Give `room.py` a "sound" thing, and move `remote.sound` and the alarm's volume onto `sound.py`.
 2. **Strips and screen sync.** Night mode's wake path can switch screen sync on during a film.
 3. **PC sleep.** One place that says who may ask for sleep and what holds it off.
 4. **Room lights.** Last, because half of it lives in Home Assistant and has to keep working with the PC off.

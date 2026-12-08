@@ -27,6 +27,10 @@ touches the room's shared things.
   change the thing directly, and it does not ask another feature by name whether to hold back. The projector's
   picture is there now. `docs/ROOM.md` lists what is still to move and must be updated in the same commit as
   any change to who touches what.
+- **When Jarvis gets something wrong, fix the tool, not the prompt.** `scripts/misses.py` lists the requests where
+  he improvised (ran a command, read his own source, sent the screen agent) or admitted a failure. Nearly every
+  one is a missing or misleading tool: give him a direct one whose answer says what it changed.
+- **A speaker's volume goes through `sound.py`**, which knows every output by name.
 - **End a process with `process_tree`, never `taskkill`.** Every `taskkill` call takes about twenty seconds on
   this PC.
 - **Tests never touch a real device or the real `data/`.** Hand the real thing in from outside (see
