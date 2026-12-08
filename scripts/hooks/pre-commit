@@ -1,0 +1,9 @@
+#!/bin/sh
+# Before a commit: the tests that cover the files in it (scripts/check_changed.py has the why).
+# A copy of the repository without the Windows environment (the WSL sandbox) has nothing to run them with.
+python=".venv/Scripts/python.exe"
+if [ ! -x "$python" ]; then
+    echo "pre-commit: no .venv here, so the tests were not run."
+    exit 0
+fi
+exec "$python" scripts/check_changed.py

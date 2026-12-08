@@ -260,21 +260,17 @@ def _busy():
 
 
 def _dark():
-    """The projector's picture and light off, if it is on and lit. True when this darkened it."""
-    import projector
-    if not projector.answers():
-        return False
-    if not projector.status().get('picture'):
-        return False                    # already dark by someone's choice: not ours to light again
-    return bool(projector.picture(False))
+    """The projector's picture and light off, if it is on and lit. True when this darkened it: one in standby, or
+    already dark by someone's choice, is not taken and so is not lit again later (room.py has the rules)."""
+    import room
+    return bool(room.claim('projector', 'empty', 'dark'))
 
 
 def _light():
-    """The projector lit again on the PC's picture. True once it is."""
-    import projector
-    if not projector.answers():
-        return False                    # in standby (only its remote helps) or the network isn't back yet: try again
-    return bool(projector.show_pc())
+    """The projector given back: lit on the PC's picture, or on whatever the next holder wants. True once it is;
+    False in standby (only its remote helps) or while the network isn't back yet, to be tried again."""
+    import room
+    return bool(room.release('projector', 'empty'))
 
 
 def _arm(on):
@@ -309,11 +305,6 @@ _follower = [None]
 
 def describe():
     return _follower[0].describe() if _follower[0] else "The empty-room rule isn't running."
-
-
-def keeps_dark():
-    """This rule put the projector's light out for an empty room and has not seen anyone back yet."""
-    return bool(_follower[0] and _follower[0].is_dark)
 
 
 def start():

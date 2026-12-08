@@ -1,0 +1,90 @@
+# The room: who touches what
+
+Written 2026-12-07 from the code. The bedroom's shared things are each changed by several features. This is the
+list, so that a change to one feature can be checked against the others, and so that the things can be moved one
+by one under `room.py`, which decides who has a thing when more than one feature wants it.
+
+Update this file in the same commit as any change to who touches what.
+
+## How it is meant to work
+
+A feature never changes a shared thing directly. It asks `room.py`:
+
+```python
+got = room.claim("projector", "night", "night display")   # refused while someone who outranks night has it
+room.release("projector", "night")                         # the next holder gets it, or it goes back to usual
+room.free("projector")                                     # nobody has it: whoever asks may set it
+```
+
+`room.ORDER` says who outranks whom. A new feature adds its name there and claims; it does not need to know the
+other features. What the owner asks for out loud or on the phone is not a hold: it is done at once, and a "dark"
+hold stops counting the moment the thing is found lit.
+
+## Where each thing stands
+
+| Thing | Under room.py | Who changes it today |
+| --- | --- | --- |
+| Projector picture (PC, night display, dark) | **Yes**: order is empty room, then night mode | See below |
+| Room lights (ceiling, lamp) | No | Home Assistant automations, `cinema`, `lights_out`, `night_mode` (through HA), `home_control` tool |
+| Monitor strips and screen sync | No | `cinema`, `night_mode`, `lights_out`, `wall`, `jarvis.py` (strips_fit), HA night automation, `screen_sync` tool |
+| PC lights (keyboard, case, card) | No | `night_mode`, `lights_out`, `pc_lights` tool, `scripts/rgb_flow.py` |
+| PC sleep and wake | No | `night_mode`, `room_power`, `sleep_computer` tool; kept awake by `room_power` and `wall`; woken by HA |
+| Sound output and volume | No | `jarvis.py` (speaker ready, sound off projector, alarm), `cinema`, `morning_wakeup`, `remote`, `voice`, `presence_greeting` |
+| Monitors black | No | `cinema` only |
+
+### Projector picture
+
+| Who | What it does | Through room.py |
+| --- | --- | --- |
+| `night_mode._projector` | Night display for the night (dark if it can't be put up), PC picture back when night mode ends | Yes, holder `night` |
+| `room_power._dark` / `_light` | Dark after 90 empty minutes, lit when someone is back | Yes, holder `empty` |
+| `jarvis.py` projector_switched_on | PC picture when the projector appears (its remote, or the PC waking) | Asks `room.free`, and not at night |
+| `tools.projector`, phone remote | The owner's own asks: on, off, pc, night, standby, volume, keys | No: the owner outranks every holder |
+| `wall._on_the_projector` | PC picture when the wall is opened by request | No: an owner's ask |
+| `jarvis.py` projector_speakers | PC picture and volume for the morning alarm | No: the alarm outranks every holder |
+| `projector.start_dimmer` | Laser power follows what is shown and the hour | No: brightness, not picture |
+| `cinema.start` | Refuses to start unless the projector is lit; does not change its picture | - |
+
+### Room lights
+
+- Home Assistant (runs with the PC off): presence on/off (`bedroom_lights_presence` on `binary_sensor.bedroom_occupied`),
+  the switched-off-by-hand hold (`input_boolean.bedroom_lights_manual_off`), night mode (`bedroom_night_mode`), nap
+  mode (`input_boolean.nap_mode`), and the 6:00 to 7:10 alarm window (`scripts/bedroom_morning_window.py`).
+- `cinema._room_lights`: off for a film, back on after unless night mode is on (it asks `night_mode.is_on` by name).
+- `lights_out.lights_off`: off when the camera shows the owner asleep, 10 PM to 5 AM, at most twice a night.
+- `home_control` tool: whatever the owner asks.
+
+### Strips, screen sync, PC lights
+
+- `cinema._strips`: follow the film, dim amber, or off; puts back what it found.
+- `night_mode`: PC lights red before sleep, flow and screen sync back on after a wake. It switches screen sync
+  on whether or not it was on before, and whether or not a film is running.
+- HA `bedroom_night_mode`: strips dim red while `input_boolean.pc_asleep` is on.
+- `wall._capture`: pauses screen sync's capture while a protected film plays.
+- `jarvis.py` strips_fit: re-aims the strips when the projector comes or goes.
+- `lights_out`: backlights, RGB and both screens off.
+
+### PC sleep and wake
+
+- `night_mode.sleep_pc`: 15 seconds after night mode goes on.
+- `room_power`: after 90 empty minutes and a look with the camera; held off by running work or a film.
+- `tools.sleep_computer`: the owner's ask. All three go through `tools._suspend`.
+- Kept awake by `room_power._keep_awake` (while night mode is off) and `wall.hold_display` (during a film).
+- Woken by Home Assistant: a walk-in (`bedroom_pc_wake_on_entry`), a text (`jarvis_text_wakes_pc`), the alarm.
+
+### Sound output and volume
+
+- `jarvis.py` bedroom_speaker_ready: reconnects the Bose and makes it the Windows default.
+- `jarvis.py` sound_off_projector: moves the default back to the Bose when the projector appears.
+- `jarvis.py` projector_speakers: the alarm plays on the projector's speakers when it is lit, at volume 40 or more.
+- `cinema._sound`: the projector's speakers for a film when asked, back after.
+- `morning_wakeup`: raises the speaker's volume for the alarm, restores it after.
+- `remote.sound`: the phone's volume buttons, on whatever the Windows default is.
+- `voice.reclaim_output` (every 20 seconds): the voice back on the chosen speaker.
+
+## To move next, in this order
+
+1. **Sound output.** Three features set the Windows default device and none knows what the others chose.
+2. **Strips and screen sync.** Night mode's wake path can switch screen sync on during a film.
+3. **PC sleep.** One place that says who may ask for sleep and what holds it off.
+4. **Room lights.** Last, because half of it lives in Home Assistant and has to keep working with the PC off.

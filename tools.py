@@ -212,7 +212,15 @@ def projector(action: str, value: str = "") -> str:
     NOT CONFIRMED and NOT DONE must be passed on.
     """
     import projector as the_projector
-    return the_projector.control(action, value)
+    said = the_projector.control(action, value)
+    if str(action or "").strip().lower() in ("status", "state", ""):
+        try:      # why it is dark or on the night display, when a feature has it
+            import room
+            if not room.free("projector"):
+                said += " " + room.describe("projector")
+        except Exception:
+            pass
+    return said
 
 
 @beta_tool(eager_input_streaming=True)

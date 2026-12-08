@@ -251,35 +251,32 @@ def _projector(night):
     display can't be put up, its picture goes off instead: with the PC asleep it would otherwise show a lit "no
     signal" screen until morning (its picture, not its power: standby can't be undone from here). A projector the
     owner already switched dark is left dark. When night mode ends the PC's picture comes back, only if this is
-    what took it away. Words for the log; "" when there was nothing to do."""
+    what took it away. Who has the projector is room.py's to say (an empty room outranks night mode): this asks
+    for it and lets go of it. Words for the log; "" when there was nothing to do."""
     try:
-        import projector
+        import room
         if not night:
-            did = _read().get("projector_night")
-            if not did:
+            if not room.holds("projector", "night"):
                 return ""
-            _write(projector_night=None)
-            if not projector.answers():
-                return ""
-            if did == "dark":
-                return ("the projector's picture is back on" if projector.picture(True)
-                        else "the projector's picture NOT confirmed on")
-            return ("the projector is back on the PC's picture" if projector.show_pc()
-                    else "the projector NOT confirmed back on the PC's picture")
-        if not projector.answers() or not projector.status()["picture"]:
-            return ""
-        try:
-            if projector.night():
-                _write(projector_night="display")
-                return "the night display is on the projector"
-            said = "the night display NOT confirmed on the projector"
-        except Exception as error:
-            said = f"the night display could not be put on the projector ({error})"
-        done = projector.picture(False)
-        _write(projector_night="dark" if done else None)
-        return said + ("; its picture is off instead" if done else "; its picture NOT confirmed off either")
+            back = room.release("projector", "night")
+            if back.got == "pc":
+                return "the projector is back on the PC's picture"
+            if back:
+                return f"the projector stays on \"{back.got}\" because {back.why}"
+            return "the projector NOT confirmed back on the PC's picture" if back.tried else ""
+        got = room.claim("projector", "night", "night display")
+        if got.got == "night display":
+            return "the night display is on the projector"
+        if got:
+            return got.why + "; its picture is off instead"
+        return got.why + "; its picture NOT confirmed off either" if got.tried else ""
     except Exception as error:
         return f"the projector could not be reached ({error})"
+
+
+def _holds_projector():
+    import room
+    return room.holds("projector", "night")
 
 
 # ---------- night mode on: the PC goes to sleep ----------
@@ -315,7 +312,7 @@ def _watch(last):
         return last
     if on and last is False:
         sleep_pc()
-    if not on and _read().get("projector_night"):
+    if not on and _holds_projector():
         said = _projector(False)
         if said:
             print(f"(Night mode: off: {said})", flush=True)

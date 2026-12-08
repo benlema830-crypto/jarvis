@@ -1704,12 +1704,12 @@ def main():
             if projector.answers():
                 if not projector.stay_awake(True):
                     print("(The projector didn't confirm that its screensaver is off)", flush=True)
-                # Switched on by its remote: they want the PC's picture, lit (asked for 2026-12-05). Not in night
-                # mode, which has the night display up, and not while the empty-room rule holds it dark: this also
-                # runs when the PC wakes and reaches the projector again, with nobody in the room.
+                # Switched on by its remote: they want the PC's picture, lit (asked for 2026-12-05). Not at night,
+                # and not while a feature holds the projector (room.py: the night display, an empty room's dark):
+                # this also runs when the PC wakes and reaches the projector again, with nobody in the room.
                 import night_mode
-                import room_power
-                if not night_mode.is_on() and not room_power.keeps_dark():
+                import room
+                if not night_mode.is_on() and room.free("projector"):
                     if not projector.show_pc():
                         print("(The projector didn't confirm the PC's picture)", flush=True)
         except Exception as e:
