@@ -1015,6 +1015,21 @@ def get_weather() -> str:
 
 
 @beta_tool(eager_input_streaming=True)
+def paper_trading() -> str:
+    """How the trading lab's paper run is doing: the NB1 day-trading rule on QQQ, on paper since 9 Dec 2026 with
+    simulated fills (no broker, no order, no real money). Says the trades and the total so far, the last session's
+    trades, a $5,000 paper account against simply holding QQQ, how it compares with the rule's own test, and when
+    the lab last ran. Use it for "how is the paper trading going", "did the strategy trade today", "how is NB1
+    doing", "is the trading thing making money". The lab works each day out by itself on weekdays after the close
+    (3:25 PM Central), so before then the last session it has is the day before. This only reads the lab's status
+    file: pass on NOT CONFIRMED and NOT DONE as it says them. R is the amount risked on one trade. It is a test of
+    a rule, not advice to trade it.
+    """
+    import lab_paper
+    return lab_paper.report()
+
+
+@beta_tool(eager_input_streaming=True)
 def recent_activity(hours: float = 8) -> str:
     """See what the user has been doing on the computer: windows in focus and recently opened files.
 
@@ -2509,7 +2524,7 @@ def response_style(settings: str = '{}') -> str:
 
 TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, night_work_mode, movie_night, wall, projector, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
          look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, press_button, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
-         recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
+         paper_trading, recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder, set_alarm,
          switch_voice, audio_output, do_on_computer, agent_status, stop_agent, terminal_task,
          terminal_status, stop_terminal_task, open_agent_session, send_agent_task, message_agent,
@@ -2530,7 +2545,7 @@ SHOWN_RESULTS = frozenset({"run_command", "search_text", "find_files", "edit_fil
 
 # Looking something up is harmless however old the request is; everything else is an action.
 READ_ONLY = re.compile(r"^(?:get_|list_|read_|search_|recall_|check_|find_)|_status$|^(?:self_check|look_at_screen|look_at_room|look_through_glasses|room_inventory|"
-                       r"held_updates|performance_report|system_status|recent_activity|watch_video)$")
+                       r"held_updates|performance_report|system_status|recent_activity|watch_video|paper_trading)$")
 TURN_BEGAN = 0.0   # wall-clock start of the turn now running (set by jarvis.Brain.ask)
 
 

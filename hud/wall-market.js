@@ -220,6 +220,19 @@ Wall.add('brief', {
 });
 
 /* ---------- The trading lab ---------- */
+// What is on paper trading now: the lab's own daily run writes it and lab_paper.py reads it. Simulated fills only.
+function paperLines(lab) {
+  const p = lab.paper;
+  if (!p) return [el('h2', '', 'Earned paper trading'), el('p', 'lab-count', lab.passed ? `${lab.passed}` : 'None yet')];
+  const since = fmt.day(new Date(p.first + 'T12:00').getTime());
+  const total = p.trades && p.r != null ? ` ${p.r < 0 ? '−' : '+'}${Math.abs(p.r).toFixed(1)}R` : '';
+  const reading = p.reading ? ` ${p.reading.charAt(0).toUpperCase()}${p.reading.slice(1)}.` : '';
+  const money = p.account == null ? '' : ` ${fmt.money(p.account)}${p.held == null ? '' : ` against ${fmt.money(p.held)} for holding QQQ`}.`;
+  const note = p.state === 'stopped' ? `Stopped. ${p.stopped}`
+    : !p.sessions ? `First session ${since}. Simulated fills, no real money.`
+    : `${p.trades} ${p.trades === 1 ? 'trade' : 'trades'} since ${since}, ${p.wins} won.${money}${reading}${p.ok ? '' : ' The last daily run failed.'}`;
+  return [el('h2', '', 'On paper now'), el('p', 'lab-count', p.id + total), el('p', 'lab-note', note)];
+}
 Wall.add('lab', {
   title: 'Trading lab',
   sub: d => d.lab ? `Paper only · every strategy started with ${fmt.money(d.lab.start)}, the notch in each bar` : '',
@@ -237,11 +250,11 @@ Wall.add('lab', {
     rows.style.setProperty('--start', lab.start / top * 100 + '%');
     rows.replaceChildren(...lab.strategies.map(s => {
       const row = el('article', 'lab-row'), head = el('header'), passed = s.verdict === 'pass';
-      const verdict = el('span', 'lab-verdict ' + (passed ? 'pass' : 'fail'), passed ? '✓ Passed' : '✕ Did not beat holding');
+      const verdict = el('span', 'lab-verdict ' + (passed ? 'pass' : 'fail'), (passed ? '✓ ' : '✕ ') + (s.verdict_words || (passed ? 'Passed' : 'Did not beat holding')));
       head.append(el('h2', '', s.name), el('span', 'lab-id', s.id), verdict);
       row.append(head, el('p', 'lab-rule', s.what.charAt(0).toUpperCase() + s.what.slice(1)));
-      row.append(bar('mine', 'The strategy', s.final));
-      if (s.baseline) row.append(bar('base', s.outside ? 'Holding the same coins' : 'Its matched baseline', s.baseline));
+      row.append(bar('mine', s.mine_label || 'The strategy', s.final));
+      if (s.baseline) row.append(bar('base', s.baseline_label || (s.outside ? 'Holding the same coins' : 'Its matched baseline'), s.baseline));
       if (s.spy) row.append(bar('spy', 'Just holding SPY', s.spy));
       return row;
     }));
@@ -250,7 +263,7 @@ Wall.add('lab', {
     const left = lab.trials.cap - lab.trials.used;
     side.replaceChildren(el('h2', '', 'Trials on real prices'), pips,
       el('p', 'lab-count', `${lab.trials.used} of ${lab.trials.cap} used`), el('p', 'lab-note', `${left} left, for life. Every look at real prices counts, and none can be undone.`),
-      el('h2', '', 'Earned paper trading'), el('p', 'lab-count', lab.passed ? `${lab.passed}` : 'None yet'),
+      ...paperLines(lab),
       el('p', 'lab-note', lab.early.tested ? `Before these, ${lab.early.tested} intraday breakout variants were tested. ${lab.early.passed ? lab.early.passed + ' passed.' : 'None passed.'}` : ''),
       el('p', 'lab-note', 'Prices from October 2025 on stay locked away as the final exam.'));
   },

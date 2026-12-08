@@ -30,6 +30,7 @@ from pathlib import Path
 
 import requests
 
+import lab_paper
 import night_dash
 import wall
 from night_dash import Kept
@@ -56,7 +57,8 @@ SPARK_POINTS, CHART_POINTS, PER_CALL = 32, 220, 20
 RANGES = (("1d", "5m", "Today"), ("1mo", "1h", "1 month"), ("1y", "1d", "1 year"), ("5y", "1wk", "5 years"))
 LAB = Path(os.getenv("JARVIS_TRADELAB") or Path.home() / "Documents" / "Trading Agent")
 LAB_START, LAB_TRIAL_CAP, LAB_FAMILY = 5000, 6, "multiday_v1"
-LAB_NAMES = {"MR1": "Mean reversion", "TF1": "Monthly trend", "RS1": "Sector rotation", "CT1": "Crypto trend"}
+LAB_NAMES = {"MR1": "Mean reversion", "TF1": "Monthly trend", "RS1": "Sector rotation", "CT1": "Crypto trend",
+             "NB1": "Intraday trend"}
 HOME = {"ceiling": "light.ceiling_light", "lamp": "light.bedroom_lamp", "strip_left": "light.monitor_1_oled",
         "strip_right": "light.monitor_2", "fan": "switch.bedroom_fan", "occupied": "binary_sensor.bedroom_occupied",
         "sensor_bed": "binary_sensor.bedroom_presence_occupancy",
@@ -302,6 +304,27 @@ def _find(value, key, depth=4):
     return next((found for found in (_find(inner, key, depth - 1) for inner in value.values()) if found is not None), None)
 
 
+def _intraday(result, row):
+    """NB1's result as a row of the scoreboard (added 2026-12-08, when it became the first to pass). Its test was
+    whether the rule has an edge after costs in two periods, so it passes when both held. The bars are the later
+    period in dollars, kept to what the account can buy without borrowing, beside holding QQQ over the same years:
+    passing its test is not the same as beating that, and the row shows both."""
+    windows = result.get("windows") or {}
+    later = windows.get("published_years") or {}
+    account = later.get("account") or {}
+    final = _number((account.get("no_borrowing") or {}).get("final"))
+    if not windows or final is None:
+        return None
+    years = " to ".join(str(day)[:4] for day in later.get("range") or [])
+    passed = all(window.get("holds") for window in windows.values())
+    return {"id": "NB1", "name": LAB_NAMES["NB1"], "verdict": "pass" if passed else "fail",
+            "what": "QQQ day trades on a breakout past the day's usual range, out by the close" + (f" · bars are {years}" if years else ""),
+            "verdict_words": "Passed: an edge after costs" if passed else "No edge after costs",
+            "final": final, "baseline": _number((account.get("qqq_held") or {}).get("final")),
+            "mine_label": "Without borrowing", "baseline_label": "Just holding QQQ", "conditions": [], "outside": True,
+            "date": str(row.get("time") or "")[:10]}
+
+
 def read_lab(folder):
     """The lab's results from its own files. None when the folder isn't there."""
     registry = folder / "experiments" / "discovery_registry.jsonl"
@@ -313,7 +336,7 @@ def read_lab(folder):
             rows.append(json.loads(line))
         except ValueError:
             continue
-    described, strategies, early = {}, [], {}
+    described, strategies, early, intraday = {}, [], {}, None
     for row in rows:
         ident, payload = str(row.get("hypothesis_id") or ""), row.get("payload") or {}
         if row.get("kind") == "search":
@@ -331,6 +354,8 @@ def read_lab(folder):
                                "date": str(row.get("time") or "")[:10]})
         elif re.fullmatch(r"[HWB]\d", ident):
             early[ident] = str(result.get("verdict") or "")
+        elif ident == "NB1":
+            intraday = _intraday(result, row) or intraday
     for strategy in strategies:
         strategy["what"] = described.get(strategy["id"], "")[:200]
         reports = sorted((folder / "reports" / LAB_FAMILY).glob(f"*/{strategy['id']}.json"), key=lambda p: p.stat().st_mtime)
@@ -357,11 +382,12 @@ def read_lab(folder):
                       "conditions": [], "outside": True}
     except OSError:
         pass
-    used = len(strategies)
-    return {"start": LAB_START, "trials": {"used": used, "cap": LAB_TRIAL_CAP},
-            "strategies": strategies + ([crypto] if crypto else []),
+    used = len(strategies)                    # the six lifetime trials are the multi-day family's alone
+    everything = ([intraday] if intraday else []) + strategies + ([crypto] if crypto else [])
+    return {"start": LAB_START, "trials": {"used": used, "cap": LAB_TRIAL_CAP}, "strategies": everything,
             "early": {"tested": len(early), "passed": sum(v == "pass" for v in early.values())},
-            "passed": sum(s["verdict"] == "pass" for s in strategies), "updated": registry.stat().st_mtime}
+            "passed": sum(s["verdict"] == "pass" for s in everything), "paper": lab_paper.summary(folder),
+            "updated": registry.stat().st_mtime}
 
 
 def _lab():

@@ -119,7 +119,14 @@ def lab():
                    "p": .57, "conditions": conditions, "date": "2026-11-23"} for i, n, w, f, b in rows]
     strategies.append({"id": "CT1", "name": "Crypto trend", "what": "BTC and ETH, a weekly trend rule", "verdict": "fail",
                        "final": 7426.3, "baseline": 10302.35, "conditions": [], "outside": True})
-    return {"start": 5000, "trials": {"used": 3, "cap": 6}, "strategies": strategies, "early": {"tested": 17, "passed": 0}, "passed": 0}
+    strategies.insert(0, {"id": "NB1", "name": "Intraday trend", "verdict": "pass", "verdict_words": "Passed: an edge after costs",
+                          "what": "QQQ day trades on a breakout past the day's usual range, out by the close - bars are 2020 to 2025",
+                          "final": 6451.77, "baseline": 14419.88, "mine_label": "Without borrowing", "baseline_label": "Just holding QQQ",
+                          "conditions": [], "outside": True})
+    paper = {"id": "NB1", "state": "running", "stopped": "", "first": "2026-12-09", "through": "2026-12-15", "sessions": 5, "trades": 4,
+             "wins": 2, "r": -1.42, "account": 4988.4, "held": 5040.2, "reading": "in line with the test", "ok": True, "updated": 0}
+    return {"start": 5000, "trials": {"used": 3, "cap": 6}, "strategies": strategies, "early": {"tested": 17, "passed": 0}, "passed": 1,
+            "paper": paper}
 
 
 def agents(now):
@@ -205,7 +212,7 @@ def serve(state):
 
 
 # What must be on each screen once it has drawn: a selector, and the fewest of it there may be.
-EXPECT = {"market": (".tile", 49), "ticker": (".chart-line", 4), "brief": (".mv", 15), "lab": (".lab-bar", 10),
+EXPECT = {"market": (".tile", 49), "ticker": (".chart-line", 4), "brief": (".mv", 15), "lab": (".lab-bar", 13),
           "jarvis": (".agent", 3), "answer": (".card", 4), "room": (".room-part", 6), "launch": (".launch-count", 1)}
 PAINTED = ("sky", "sunrise", "art")
 LIT = """() => { const c = document.getElementById('paint'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
