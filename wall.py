@@ -72,16 +72,27 @@ TICKER_MINUTES, ANSWER_MINUTES, MORNING_MINUTES = 10, 5, 40
 MAX_PICTURE = 12_000_000
 VIDEO = (".mp4", ".m4v", ".webm", ".mov", ".mkv")       # what the page's own player is given; the codec decides
 SITES = {"netflix": "https://www.netflix.com/", "youtube": "https://www.youtube.com/", "hulu": "https://www.hulu.com/",
+         "youtube tv": "https://tv.youtube.com/", "youtubetv": "https://tv.youtube.com/", "yt tv": "https://tv.youtube.com/",
          "disney": "https://www.disneyplus.com/", "disney plus": "https://www.disneyplus.com/",
          "prime": "https://www.amazon.com/gp/video/storefront", "prime video": "https://www.amazon.com/gp/video/storefront",
          "max": "https://play.max.com/", "hbo": "https://play.max.com/", "apple tv": "https://tv.apple.com/",
          "peacock": "https://www.peacocktv.com/", "paramount": "https://www.paramountplus.com/",
          "plex": "https://app.plex.tv/", "twitch": "https://www.twitch.tv/", "crunchyroll": "https://www.crunchyroll.com/"}
 FIND = {"netflix": "https://www.netflix.com/search?q={}", "youtube": "https://www.youtube.com/results?search_query={}",
+        "youtube tv": "https://tv.youtube.com/search?q={}", "youtubetv": "https://tv.youtube.com/search?q={}",
+        "yt tv": "https://tv.youtube.com/search?q={}",
         "hulu": "https://www.hulu.com/search?q={}", "max": "https://play.max.com/search/result?q={}",
         "hbo": "https://play.max.com/search/result?q={}", "prime": "https://www.amazon.com/s?i=instant-video&k={}",
         "prime video": "https://www.amazon.com/s?i=instant-video&k={}", "twitch": "https://www.twitch.tv/search?term={}",
         "disney": "https://www.disneyplus.com/search?q={}", "disney plus": "https://www.disneyplus.com/search?q={}"}
+# How a service is written when its name isn't just its key with a capital, and the pages of a service that are
+# asked for by a word, not searched for. YouTube TV is live television: until 2026-12-06 it was unknown here, so
+# "youtube tv" was read as "youtube" plus the word "tv" and opened a YouTube search.
+WRITTEN = {"youtube tv": "YouTube TV", "youtubetv": "YouTube TV", "yt tv": "YouTube TV", "youtube": "YouTube",
+           "hbo": "HBO", "apple tv": "Apple TV"}
+PLACES = {"https://tv.youtube.com/": {"live": "live", "live tv": "live", "live guide": "live", "guide": "live",
+                                     "the live guide": "live", "library": "library", "my library": "library",
+                                     "recordings": "library", "home": ""}}
 PAGE_CHARS, PAGE_LINES = 2100, 22               # how much of a document one page of the wall holds (each line counts 60 more)
 ASLEEP_IDLE = 20 * 60                           # nothing touched or asked for this long, at night with the lights off
 NIGHT = (22, 7)                                 # the hours that rule applies in
@@ -242,8 +253,11 @@ def film_for(what):
         found = re.fullmatch(rf"(?:(.+?)\s+(?:on|from|in)\s+)?{re.escape(name)}(?:\s+(.+))?", low)
         if found:
             wanted = (found[1] or found[2] or "").strip()
+            written = WRITTEN.get(name, name.title())
+            if wanted in PLACES.get(SITES[name], {}):
+                return {"kind": "web", "url": SITES[name] + PLACES[SITES[name]][wanted], "title": written}
             url = FIND[name].format(requests_quote(wanted)) if wanted and name in FIND else SITES[name]
-            return {"kind": "web", "url": url, "title": name.title() + (f": {wanted}" if wanted else "")}
+            return {"kind": "web", "url": url, "title": written + (f": {wanted}" if wanted else "")}
     if path.suffix.lower() in VIDEO:
         raise ValueError(f"No video file at {path}.")
     return {"kind": "web", "url": FIND["youtube"].format(requests_quote(words)), "title": f"YouTube: {words}"}

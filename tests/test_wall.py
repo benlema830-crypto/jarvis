@@ -354,6 +354,20 @@ class Films(Kept):
         self.assertEqual(wall.film_for("disney plus")["url"], "https://www.disneyplus.com/")
         self.assertEqual(wall.film_for("https://app.plex.tv/desktop")["kind"], "web")
         self.assertEqual(wall.film_for("the falcon heavy launch")["url"], "https://www.youtube.com/results?search_query=the+falcon+heavy+launch")
+
+    def test_youtube_tv_is_its_own_service_not_a_youtube_search(self):
+        # 2026-12-06: "NFL GameDay Live on youtube tv" opened a YouTube search for "nfl gameday live", and
+        # "youtube tv" alone a YouTube search for "tv". The owner: "I said YouTubeTV, not YouTube".
+        for said in ("youtube tv", "YouTube TV", "YouTubeTV", "yt tv"):
+            self.assertEqual(wall.film_for(said), {"kind": "web", "url": "https://tv.youtube.com/", "title": "YouTube TV"}, said)
+        for said in ("NFL GameDay Live on youtube tv", "nfl gameday live on YouTubeTV", "youtube tv nfl gameday live"):
+            found = wall.film_for(said)
+            self.assertEqual(found["url"], "https://tv.youtube.com/search?q=nfl+gameday+live", said)
+            self.assertEqual(found["title"], "YouTube TV: nfl gameday live")
+        for said in ("live on youtube tv", "youtube tv live", "the live guide on youtube tv"):
+            self.assertEqual(wall.film_for(said)["url"], "https://tv.youtube.com/live", said)
+        self.assertEqual(wall.film_for("highlights on youtube")["url"], "https://www.youtube.com/results?search_query=highlights")
+        self.assertEqual(wall.film_for("youtube")["title"], "YouTube")
         for nothing in ("", "   ", str(self.folder / "missing.mkv")):
             with self.assertRaises(ValueError):
                 wall.film_for(nothing)

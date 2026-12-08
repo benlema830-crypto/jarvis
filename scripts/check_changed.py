@@ -52,7 +52,8 @@ def main():
     paths = changed("--all" in sys.argv[1:])
     modules = tests_for(paths)
     if any(Path(path).parts[0] == "hud" for path in paths):
-        print("hud/ changed: also run tests\\check_brain_browser.py (it needs Chrome, so it is not run here).")
+        print("hud/ changed: also run tests\\check_brain_browser.py and tests\\check_orb_heals.py (they need Chrome, "
+              "so they are not run here).")
     if not modules:
         return 0
     print(f"Running {len(modules)} test files for {len(paths)} changed files...", flush=True)

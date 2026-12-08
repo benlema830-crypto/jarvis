@@ -213,6 +213,15 @@ def projector(action: str, value: str = "") -> str:
     """
     import projector as the_projector
     said = the_projector.control(action, value)
+    if str(action or "").strip().lower() == "volume" and str(value or "").strip().lower() not in ("", "status"):
+        try:      # 2026-12-06: "turn volume up 15" went here while the sound was coming from the Bluetooth speaker
+            import sound
+            heard = next((item["name"] for item in sound.outputs() if item["default"]), "")
+            if heard and "dangbei" not in heard.casefold():
+                said += (f" NOTE: the PC's sound is playing through {heard}, not the projector's speakers, so this"
+                         " changed nothing that can be heard. To change what is heard, use set_volume or media_control.")
+        except Exception:
+            pass
     if str(action or "").strip().lower() in ("status", "state", ""):
         try:      # why it is dark or on the night display, when a feature has it
             import room
@@ -247,7 +256,9 @@ def wall(action: str, target: str = "", minutes: int = 0) -> str:
             (put those windows back), off (a black page), on, open (open its window full screen), close, or status.
         target: For show: a screen's name, or a ticker symbol or company or coin name ("NVDA", "bitcoin"), which
             shows that one up close. For play: the full path of a video file, a link (YouTube plays inside the
-            wall), or a service's name with perhaps a title ("netflix", "interstellar on netflix"). For page: the
+            wall), or a service's name with perhaps a title ("netflix", "interstellar on netflix", "youtube tv",
+            "nfl gameday on youtube tv", "live on youtube tv" for its live guide; YouTube TV and YouTube are
+            two different services, so pass on the one they said). For page: the
             page number. For send: a few words from the window's title ("Fusion"). For open: which display, "1",
             "2", "3" or "primary"; leave out for the projector.
         minutes: For show: how long to hold before going back to taking turns. 0 holds until told otherwise
@@ -643,40 +654,108 @@ def _speaker_volume():
     return speakers.EndpointVolume, speakers.FriendlyName
 
 
+def _voice_output():
+    """The name of the output your voice uses, "" when it is the Windows default."""
+    return (VOICE.output if VOICE else "") or ""
+
+
+def _playing_named(items, target):
+    """The player meant by `target` (words from its app or title; "wall" or "projector" for the wall's film), or
+    None. Every word has to be in its name."""
+    words = [w for w in re.sub(r"[^a-z0-9 ]", " ", str(target or "").lower()).split() if w not in ("the", "on", "in", "my")]
+    if not words:
+        return None
+    for item in items:
+        name = re.sub(r"[^a-z0-9 ]", " ", f"{item['app']} {item['title']} {item['artist']}".lower())
+        joined = name.replace(" ", "")
+        if all(w in name or w in joined for w in words) or (item["id"] == "wall" and set(words) <= {"wall", "projector", "film", "movie"}):
+            return item
+    return None
+
+
+def _playing_line(items):
+    if not items:
+        return "Nothing is playing or paused on this PC."
+    return "Players: " + "; ".join(f"{item['app']}" + (f" \"{item['title'][:60]}\"" if item["title"] else "") + f" ({item['state']})"
+                                   for item in items) + "."
+
+
 @beta_tool(eager_input_streaming=True)
-def media_control(action: str) -> str:
-    """Control playing media (Spotify, YouTube, etc.) or the volume of the speaker you talk through.
+def media_control(action: str, target: str = "", device: str = "", amount: int = 10) -> str:
+    """Pause, play or skip what is playing on this PC (so also what the projector shows), and change any
+    speaker's volume. Use this, not the screen agent and not run_command, for all of those.
+
+    Playing: the request goes to one player by name through Windows' own media controls (a browser tab with
+    YouTube TV or YouTube, Spotify, the film on the wall), and the answer says what that player is doing
+    afterwards. It can't skip an advert or click inside a page.
+
+    Volume: "the volume" with no speaker named is the output the PC's sound plays through. That is often NOT the
+    one your own voice uses, and not the projector's own volume. Every answer names the speaker that changed and
+    lists the others with their levels: if the wrong one moved, put it back and set the right one.
 
     Args:
-        action: One of play_pause, next, previous, volume_up, volume_down, mute, unmute.
+        action: play, pause, play_pause, next, previous, status (what is playing and every speaker's level),
+            volume_up, volume_down, mute or unmute.
+        target: For play, pause, next and previous: words from the player's name or title ("youtube tv",
+            "spotify", "the wall"). Empty means whatever is playing (for play: whatever is paused).
+        device: For the volume and mute: which speaker. Empty is where the PC's sound plays. Or "speaker" /
+            "bluetooth" (the Bose), "headset", "projector", "voice" (the one you speak through), or part of its name.
+        amount: For volume_up and volume_down: how many percent to move it. 10 when they don't say.
     """
-    if action in MEDIA_KEYS:
-        win32api.keybd_event(MEDIA_KEYS[action], 0, 0, 0)
-        win32api.keybd_event(MEDIA_KEYS[action], 0, 2, 0)
-        return f"Done: {action}"
-    vol, name = _speaker_volume()
-    if action in ("volume_up", "volume_down"):
-        step = 0.1 if action == "volume_up" else -0.1
-        vol.SetMute(0, None)
-        vol.SetMasterVolumeLevelScalar(max(0.0, min(1.0, vol.GetMasterVolumeLevelScalar() + step)), None)
-        return f"{name} volume is now {round(vol.GetMasterVolumeLevelScalar() * 100)}%"
-    if action in ("mute", "unmute"):
-        vol.SetMute(1 if action == "mute" else 0, None)
-        return f"{name} {action}d"
-    return "Unknown action. Use play_pause, next, previous, volume_up, volume_down, mute or unmute."
+    import sound
+    action = str(action or "").strip().lower().replace(" ", "_")
+    voice = _voice_output()
+    try:
+        if action in ("volume_up", "volume_down"):
+            step = abs(int(amount or sound.STEP)) or sound.STEP
+            return sound.set(device, change=step if action == "volume_up" else -step, voice=voice)
+        if action in ("mute", "unmute"):
+            return sound.set(device, mute=action == "mute", voice=voice)
+    except ValueError as error:
+        return f"NOT DONE: {error}"
+    if action not in ("play", "pause", "play_pause", "next", "previous", "status"):
+        return "NOT DONE: use play, pause, play_pause, next, previous, status, volume_up, volume_down, mute or unmute."
+    try:
+        import remote
+        items = remote.playing()
+    except Exception as error:      # Windows' media controls can't be reached: the keyboard's key, as a guess
+        if action in MEDIA_KEYS:
+            win32api.keybd_event(MEDIA_KEYS[action], 0, 0, 0)
+            win32api.keybd_event(MEDIA_KEYS[action], 0, 2, 0)
+            return f"NOT CONFIRMED: sent the {action} key, and could not check what is playing ({error})."
+        return f"NOT DONE: Windows' media controls can't be reached ({error})."
+    if action == "status":
+        return f"{_playing_line(items)} {sound.describe(voice)}"
+    chosen = _playing_named(items, target)
+    if str(target or "").strip() and chosen is None:
+        return f"NOT DONE: nothing called \"{target}\" is playing or paused. {_playing_line(items)}"
+    if action == "play_pause":
+        first = chosen or next(iter(items), None)
+        if first is None:
+            return "NOT DONE: nothing is playing or paused on this PC."
+        chosen, action = first, "pause" if first["state"] == "playing" else "play"
+    said = remote.press(action, chosen["id"] if chosen else "")
+    return said if said.startswith("NOT") else f"Confirmed: {said}"
 
 
 @beta_tool(eager_input_streaming=True)
-def set_volume(percent: int) -> str:
-    """Set the volume of the speaker you talk through.
+def set_volume(percent: int, device: str = "") -> str:
+    """Set a speaker's volume to an exact level. Use this, not run_command, for any speaker by name.
 
     Args:
         percent: 0 to 100.
+        device: Which speaker. Empty is where the PC's sound plays (music, a film, a game), which is often not
+            the one your own voice uses. Or "speaker" / "bluetooth" (the Bose), "headset", "projector" (Windows'
+            level for the projector's speakers; the projector's own volume is the projector tool), "voice" (the
+            one you speak through), or part of its name.
+
+    The answer names the speaker that changed and lists the others: say which one you changed.
     """
-    vol, name = _speaker_volume()
-    vol.SetMute(0, None)
-    vol.SetMasterVolumeLevelScalar(max(0, min(percent, 100)) / 100, None)
-    return f"{name} volume set to {round(vol.GetMasterVolumeLevelScalar() * 100)}%"
+    import sound
+    try:
+        return sound.set(device, level=int(percent), voice=_voice_output())
+    except ValueError as error:
+        return f"NOT DONE: {error}"
 
 
 # ---------- Power ----------
