@@ -14,8 +14,15 @@ What comes from it:
     The morning alarm uses it to stop nagging once the bed is empty (morning_wakeup.py), and lights_out.py to
     switch the lights off when the owner has fallen asleep with them on.
   - Watcher: when the camera reports a person while the owner's phone is away from home, a still and then a
-    twenty-second clip go to their Telegram. Only the phone decides "away": at home, the person in the room is
+    twenty-second clip go to their Telegram. The phone decides "away": at home, the person in the room is
     nearly always the owner. Replying "siren" to the alert sounds the camera's siren (control()).
+    One exception, added 2026-12-08: the owner got three alerts that afternoon of themselves sitting at the desk.
+    Their iPhone had last reported at 11:55, from 14 km away, and never reported coming home (a location request
+    sent to it then went unanswered for 90 seconds). So the alert is held when the PC has been used at its own
+    keyboard and mouse, unlocked, in the last half hour and after the phone's last report: that is the owner, home
+    whatever the phone says. Jarvis's own input does not count (the screen agent is skipped, and a single key or
+    mouse nudge is not enough: three separate inputs within two minutes are). Not covered: someone at the desk
+    while the owner has left the PC unlocked within the half hour and the phone never reported leaving.
   - room_inventory.py keeps a list of what is in the room and where, from all four aims each time the room empties.
   - privacy(): the camera's own privacy mode, for when the owner wants it not to look. The Watcher lifts it when
     their phone leaves home, so the away alert always works, and puts it back when they return.
@@ -69,6 +76,9 @@ MOVE_SECONDS = 4      # the turn itself, then the exposure settling
 RETURN_SECONDS = 90   # by now the camera has gone back to the Room aim on its own (its guard return is 60 s)
 POLL_SECONDS = 5
 COOLDOWN_SECONDS = 10 * 60   # someone walking about the room is one alert, not one per step
+AT_PC_SECONDS = 30 * 60      # the owner used the PC this recently: the person in view is them
+AT_PC_INPUTS = 3             # separate inputs within AT_PC_WINDOW that make a person, not one injected key
+AT_PC_WINDOW = 120
 KEEP = 20                    # alert pictures kept on disk
 KEEP_CLIPS = 10
 CLIP_SECONDS = 20
@@ -464,7 +474,8 @@ def status():
     on = held()
     hold = (f" It is held on its '{on}' aim for a live stream: I can't turn it until the hold ends." if on else "")
     return (f"The room camera is on, at {WHERE}. {seen}{vision}{hold} It sends a picture and a clip to Telegram "
-            "when it sees a person while the owner's phone is away from home.").replace("  ", " ")
+            "when it sees a person while the owner's phone is away from home, unless the owner has used the PC "
+            "since the phone last reported.").replace("  ", " ")
 
 
 # ---------- A short clip ----------
@@ -566,21 +577,66 @@ def _save(saved):
     temp.replace(STATE)
 
 
+def _pc_input():
+    """When the PC last had input at its own keyboard or mouse, as a time.time(); None when it is locked, used
+    from a remote session, or Jarvis's screen agent is the one using it."""
+    try:
+        import sys
+        import win32api
+        import win32con
+        import win32service
+        agent = getattr(sys.modules.get('tools'), 'AGENT', None)
+        if agent is not None and agent.running:
+            return None
+        if win32api.GetSystemMetrics(0x1000):   # SM_REMOTESESSION
+            return None
+        desk = win32service.OpenInputDesktop(0, False, 0x0001)   # DESKTOP_READOBJECTS; refused at the lock screen
+        try:
+            if win32service.GetUserObjectInformation(desk, win32con.UOI_NAME).lower() != 'default':
+                return None
+        finally:
+            desk.CloseDesktop()
+        return time.time() - (win32api.GetTickCount() - win32api.GetLastInputInfo()) / 1000.0
+    except Exception:
+        return None
+
+
+def _reported_at(state):
+    """When the phone last reported, from the person's last_updated; 0 when it doesn't say."""
+    try:
+        return datetime.datetime.fromisoformat(state['last_updated']).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return 0
+
+
 class Watcher:
     def __init__(self, read_state, take_picture, send, keep=_keep, clock=time.time, record=None, set_privacy=None,
-                 saved=None, save=lambda saved: None):
+                 saved=None, save=lambda saved: None, pc_input=lambda: None):
         self.read_state, self.take_picture, self.send, self.keep, self.clock = read_state, take_picture, send, keep, clock
-        self.record, self.set_privacy = record, set_privacy
+        self.record, self.set_privacy, self.pc_input = record, set_privacy, pc_input
         self.saved, self.save = ({} if saved is None else saved), save
         self.seen = None        # None: not known yet, so the next reading only sets the baseline
         self.away = None        # the phone, the last time it could say
         self.last_alert = 0
+        self.inputs = []        # separate times the PC had input lately
+        self.at_pc = 0          # when the owner was last seen using the PC
+
+    def _note_pc(self, now):
+        """Keep track of the owner using the PC: several separate inputs within two minutes."""
+        moment = self.pc_input()
+        if moment is not None and moment not in self.inputs:
+            self.inputs.append(moment)
+        self.inputs = [t for t in self.inputs if now - t < AT_PC_WINDOW]
+        if len(self.inputs) >= AT_PC_INPUTS:
+            self.at_pc = max(self.inputs)
 
     def poll(self):
         """Read the camera once: keep privacy mode in step with the phone, and alert when a person appears while
-        the owner's phone is away from home."""
+        the owner's phone is away from home and the owner hasn't been using the PC since."""
+        self._note_pc(self.clock())
         try:
-            phone = self.read_state(presence_greeting.PERSON).get('state')
+            person = self.read_state(presence_greeting.PERSON)
+            phone = person.get('state')
         except Exception:
             self.seen = None    # a gap in readings proves nothing about who came or went
             raise
@@ -599,6 +655,8 @@ class Watcher:
         if phone in (None, 'home', 'unknown', 'unavailable'):
             return 'the owner is home, or their phone cannot say'
         now = self.clock()
+        if now - self.at_pc < AT_PC_SECONDS and self.at_pc > _reported_at(person):
+            return 'the owner has been using the PC since their phone last reported'
         if now - self.last_alert < COOLDOWN_SECONDS:
             return 'cooldown'
         self.last_alert = now
@@ -680,7 +738,7 @@ def start():
         return False
     global _watcher
     watcher = _watcher = Watcher(lambda entity: home_assistant._api('GET', f'/api/states/{entity}'), picture, _send,
-                                 record=clip, set_privacy=privacy, saved=_saved(), save=_save)
+                                 record=clip, set_privacy=privacy, saved=_saved(), save=_save, pc_input=_pc_input)
 
     def loop():
         obs_seen = 0.0

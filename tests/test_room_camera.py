@@ -1,6 +1,7 @@
 """The room camera (2026-12-01): Jarvis can look at the room, and a person seen while the owner is out is sent
 to their phone with a picture."""
 import base64
+import datetime
 import io
 import pathlib
 import tempfile
@@ -269,16 +270,28 @@ class House:
     def __init__(self, phone="not_home", clip=None):
         self.person, self.phone, self.private, self.now = "off", phone, "off", 1000.0
         self.sent, self.camera_works, self.saved = [], True, {}
+        self.phone_reported, self.last_input = None, None
         self.watcher = room_camera.Watcher(self.read, self.take, lambda path, caption: self.sent.append((path, caption)),
                                            keep=lambda data, now: "kept.jpg", clock=lambda: self.now,
-                                           record=clip, set_privacy=self.set_privacy, saved=self.saved)
+                                           record=clip, set_privacy=self.set_privacy, saved=self.saved,
+                                           pc_input=lambda: self.last_input)
 
     def read(self, entity):
         if entity == room_camera.PRIVACY:
             return {"state": self.private}
         if entity == room_camera.PERSON_SEEN:   # in privacy mode the camera's sensors go offline
             return {"state": "unavailable" if self.private == "on" else self.person}
-        return {"state": self.phone}
+        if self.phone_reported is None:
+            return {"state": self.phone}
+        reported = datetime.datetime.fromtimestamp(self.phone_reported, datetime.timezone.utc).isoformat()
+        return {"state": self.phone, "last_updated": reported}
+
+    def types(self, times=3):
+        """The owner uses the PC: a separate input every poll for a few polls."""
+        for _ in range(times):
+            self.now += 5
+            self.last_input = self.now - 1
+            self.watcher.poll()
 
     def set_privacy(self, on):
         self.private = "on" if on else "off"
@@ -348,6 +361,44 @@ class WatcherTest(unittest.TestCase):
         broken.sees("off")
         self.assertEqual(broken.sees("on"), "alerted")      # the picture still went
         self.assertEqual(len(broken.sent), 1)
+
+    def test_the_owner_at_the_pc_is_not_an_alert_when_the_phone_never_reported_coming_home(self):
+        # 2026-12-08: the phone said "away" at 11:55 and never updated; the owner sat at the desk that afternoon
+        house = House()
+        house.phone_reported = house.now
+        house.sees("off", minutes_later=60)
+        house.types()
+        self.assertIn("using the PC", house.sees("on"))
+        house.sees("off", minutes_later=25)              # up from the desk for a while: still them
+        self.assertIn("using the PC", house.sees("on"))
+        self.assertEqual(house.sent, [])
+        house.sees("off", minutes_later=10)              # half an hour without the PC: the phone decides again
+        self.assertEqual(house.sees("on"), "alerted")
+
+    def test_pc_use_before_the_phone_reported_leaving_does_not_count(self):
+        house = House()
+        house.sees("off")
+        house.types()
+        house.phone_reported = house.now + 60            # then the phone reported leaving home
+        house.sees("off", minutes_later=5)
+        self.assertEqual(house.sees("on"), "alerted")
+
+    def test_one_injected_key_or_a_locked_pc_is_not_the_owner(self):
+        house = House()
+        house.phone_reported = house.now
+        house.sees("off", minutes_later=60)
+        house.last_input = house.now                     # one media key from Jarvis, then nothing
+        house.types(0)
+        for _ in range(3):
+            house.sees("off", minutes_later=0.1)
+        self.assertEqual(house.sees("on"), "alerted")
+        locked = House()
+        locked.phone_reported = locked.now
+        locked.sees("off", minutes_later=60)
+        locked.last_input = None                         # _pc_input says None at the lock screen
+        for _ in range(3):
+            locked.sees("off", minutes_later=0.1)
+        self.assertEqual(locked.sees("on"), "alerted")
 
     def test_privacy_mode_lifts_when_the_phone_leaves_and_returns_when_it_comes_home(self):
         house = House(phone="home")
