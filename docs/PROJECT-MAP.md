@@ -752,6 +752,15 @@ What was added the same evening (the owner: "do everything"), each tried on the 
   someone with that switch on, night and nap mode off and the phone home; Jarvis then switches the screens on and
   lights the projector on the PC's picture. While night mode is off Jarvis tells Windows the system is needed, or
   a PC woken over the network would sleep again after two minutes. Off switch: preferences `room_power` false.
+- Night work mode (night_work.py, `night_work_mode` tool, 2026-12-07): the room dark for the night with the PC
+  left awake so agents finish. Home Assistant's `input_boolean.night_work_mode` is the switch (phone or voice;
+  automation `bedroom_night_work_mode` turns the room lights off and ends it at 9:30, and presence leaves the
+  lights off; built by `scripts/bedroom_night_work_mode.py --apply`). Jarvis looks at the switch every five
+  seconds and does the rest: the projector dark (room.py, holder `work`), screen sync stopped, the strips, the
+  keyboard and PC lights and both monitors off, Windows told the system is needed, and a hold on `"pc"` in
+  room.py so the empty-room rule does not sleep it. What the desk was like is kept in `data/night-work.json` and
+  put back when it ends: when asked, five minutes before the morning alarm, at 9:30, or once the PC has slept
+  after all. It never puts the PC to sleep itself.
 - A text wakes the PC (2026-12-05): Home Assistant reads Telegram's count of messages waiting for Jarvis's bot
   every 15 seconds (`sensor.jarvis_texts_waiting`, a scrape entry on getWebhookInfo; it does not take the
   messages) and automation `jarvis_text_wakes_pc` sends the wake packets when one waits. On waking, Jarvis's

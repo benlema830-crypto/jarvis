@@ -1768,6 +1768,9 @@ def main():
         night_mode.start()
     except Exception as error:
         print(f"(Night mode couldn't watch for sleep: {error})", flush=True)
+    import night_work   # the room dark for the night while the PC stays awake for running agents
+    if night_work.start():
+        print("Night work mode watch on.", flush=True)
     import lights_out
     if lights_out.start(lambda: turns.last_user):  # asleep with the lights on: they go off
         print("Lights-out watch on.", flush=True)

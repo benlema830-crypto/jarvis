@@ -140,6 +140,40 @@ class Holds(unittest.TestCase):
         self.assertIn("Behind that, night mode is on", said)
 
 
+class NightWorkMode(Holds):
+    """Night work mode wants the projector dark and the PC left awake (night_work.py)."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(room, "DEVICES", {"projector": self.device, "pc": room.PC()})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_night_mode_asked_for_later_takes_the_projector_over(self):
+        self.assertTrue(room.claim("projector", "work", "dark"))
+        got = room.claim("projector", "night", "night display")
+        self.assertEqual((got.got, self.device.shows), ("night display", "night display"))
+        self.assertEqual(room.release("projector", "work").why, "night mode is on")
+        self.assertEqual(self.device.shows, "night display")
+
+    def test_while_night_mode_has_it_night_work_is_refused(self):
+        room.claim("projector", "night", "night display")
+        refused = room.claim("projector", "work", "dark")
+        self.assertEqual((bool(refused), refused.why), (False, "night mode is on"))
+        self.assertEqual(self.device.shows, "night display")
+
+    def test_the_pc_is_held_awake_until_let_go(self):
+        self.assertEqual(room.holders("pc"), [])
+        self.assertTrue(room.free("pc"))
+        self.assertEqual(room.claim("pc", "work", "awake").got, "awake")
+        self.assertEqual(room.holders("pc"), ["night work mode is on"])
+        self.assertFalse(room.free("pc"))
+        self.assertIn("because night work mode is on", room.describe("pc"))
+        room.release("pc", "work")
+        self.assertEqual(room.holders("pc"), [])
+        self.assertEqual(self.saved, {})
+
+
 class TheRealProjector(unittest.TestCase):
     """room.Projector against a stand-in for projector.py."""
 

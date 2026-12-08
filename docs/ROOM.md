@@ -24,11 +24,12 @@ hold stops counting the moment the thing is found lit.
 
 | Thing | Under room.py | Who changes it today |
 | --- | --- | --- |
-| Projector picture (PC, night display, dark) | **Yes**: order is empty room, then night mode | See below |
-| Room lights (ceiling, lamp) | No | Home Assistant automations, `cinema`, `lights_out`, `night_mode` (through HA), `home_control` tool |
-| Monitor strips and screen sync | No | `cinema`, `night_mode`, `lights_out`, `wall`, `jarvis.py` (strips_fit), HA night automation, `screen_sync` tool |
-| PC lights (keyboard, case, card) | No | `night_mode`, `lights_out`, `pc_lights` tool, `scripts/rgb_flow.py` |
-| PC sleep and wake | No | `night_mode`, `room_power`, `sleep_computer` tool; kept awake by `room_power` and `wall`; woken by HA |
+| Projector picture (PC, night display, dark) | **Yes**: order is empty room, then night mode, then night work mode | See below |
+| Room lights (ceiling, lamp) | No | Home Assistant automations, `cinema`, `lights_out`, `night_mode` and `night_work` (both through HA), `home_control` tool |
+| Monitor strips and screen sync | No | `cinema`, `night_mode`, `night_work`, `lights_out`, `wall`, `jarvis.py` (strips_fit), HA night automation, `screen_sync` tool |
+| PC lights (keyboard, case, card) | No | `night_mode`, `night_work`, `lights_out`, `pc_lights` tool, `scripts/rgb_flow.py` |
+| Screens powered down | No | `night_work`, `lights_out`, `pc_lights` tool; woken by `room_power` and by any key |
+| PC sleep and wake | **Partly**: a hold that keeps it awake (`room.claim("pc", who, "awake")`), read by the empty-room rule | `night_mode`, `room_power`, `sleep_computer` tool; kept awake by `room_power`, `night_work` and `wall`; woken by HA |
 | Volume of any speaker | In one place: `sound.py` (not under room.py: it is only ever the owner's ask) | `set_volume` and `media_control` tools; `remote.sound` and `morning_wakeup` still set a level their own way |
 | Which speaker the PC plays through | No | `jarvis.py` (speaker ready, sound off projector, alarm), `cinema`, `voice`, `presence_greeting` |
 | Monitors black | No | `cinema` only |
@@ -39,6 +40,7 @@ hold stops counting the moment the thing is found lit.
 | --- | --- | --- |
 | `night_mode._projector` | Night display for the night (dark if it can't be put up), PC picture back when night mode ends | Yes, holder `night` |
 | `room_power._dark` / `_light` | Dark after 90 empty minutes, lit when someone is back | Yes, holder `empty` |
+| `night_work._projector` | Dark while night work mode is on, PC picture back when it ends | Yes, holder `work` (night mode asked for later takes it over) |
 | `jarvis.py` projector_switched_on | PC picture when the projector appears (its remote, or the PC waking) | Asks `room.free`, and not at night |
 | `tools.projector`, phone remote | The owner's own asks: on, off, pc, night, standby, volume, keys | No: the owner outranks every holder |
 | `wall._on_the_projector` | PC picture when the wall is opened by request | No: an owner's ask |
@@ -49,7 +51,8 @@ hold stops counting the moment the thing is found lit.
 ### Room lights
 
 - Home Assistant (runs with the PC off): presence on/off (`bedroom_lights_presence` on `binary_sensor.bedroom_occupied`),
-  the switched-off-by-hand hold (`input_boolean.bedroom_lights_manual_off`), night mode (`bedroom_night_mode`), nap
+  the switched-off-by-hand hold (`input_boolean.bedroom_lights_manual_off`), night mode (`bedroom_night_mode`),
+  night work mode (`bedroom_night_work_mode`: off as its switch goes on, and presence leaves them off), nap
   mode (`input_boolean.nap_mode`), and the 6:00 to 7:10 alarm window (`scripts/bedroom_morning_window.py`).
 - `cinema._room_lights`: off for a film, back on after unless night mode is on (it asks `night_mode.is_on` by name).
 - `lights_out.lights_off`: off when the camera shows the owner asleep, 10 PM to 5 AM, at most twice a night.
@@ -64,13 +67,19 @@ hold stops counting the moment the thing is found lit.
 - `wall._capture`: pauses screen sync's capture while a protected film plays.
 - `jarvis.py` strips_fit: re-aims the strips when the projector comes or goes.
 - `lights_out`: backlights, RGB and both screens off.
+- `night_work`: screen sync stopped, strips, RGB and both screens off while its switch is on; what it found (the
+  colour flow, screen sync or the strips' own colour) is put back when it ends, and the screens are woken. It
+  does not know about a film: asked for during movie night, it darkens the strips the film was using.
 
 ### PC sleep and wake
 
 - `night_mode.sleep_pc`: 15 seconds after night mode goes on.
 - `room_power`: after 90 empty minutes and a look with the camera; held off by running work or a film.
 - `tools.sleep_computer`: the owner's ask. All three go through `tools._suspend`.
-- Kept awake by `room_power._keep_awake` (while night mode is off) and `wall.hold_display` (during a film).
+- Kept awake by `room_power._keep_awake` (while night mode is off), `wall.hold_display` (during a film) and
+  `night_work` (while night work mode is on: its watcher tells Windows, and it holds `"pc"` in `room.py`).
+- `room_power._busy` reads `room.holders("pc")`: the empty-room rule does not sleep a PC a feature holds awake.
+  The owner's own asks (`sleep_computer`, night mode) do not read it. A PC that has slept ends night work mode.
 - Woken by Home Assistant: a walk-in (`bedroom_pc_wake_on_entry`), a text (`jarvis_text_wakes_pc`), the alarm.
 
 ### Sound output and volume
@@ -91,5 +100,6 @@ hold stops counting the moment the thing is found lit.
 1. **Which speaker the PC plays through.** Three features set the Windows default device and none knows what the
    others chose. Give `room.py` a "sound" thing, and move `remote.sound` and the alarm's volume onto `sound.py`.
 2. **Strips and screen sync.** Night mode's wake path can switch screen sync on during a film.
-3. **PC sleep.** One place that says who may ask for sleep and what holds it off.
+3. **PC sleep.** One place that says who may ask for sleep and what holds it off. Started 2026-12-07: the hold
+   is there (`"pc"`); running work and a film still hold it off their own way, in `room_power._busy`.
 4. **Room lights.** Last, because half of it lives in Home Assistant and has to keep working with the PC off.

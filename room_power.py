@@ -247,9 +247,17 @@ def _write(**changes):
 
 
 def _busy():
-    """What sleep would interrupt, as short phrases: Jarvis's own running work, or a film on the wall."""
+    """What sleep would interrupt, as short phrases: Jarvis's own running work, a film on the wall, or a feature
+    that holds the PC awake (room.py: night work mode does, so the work it is on for can finish)."""
     import tools
     found = list(tools.running_work())
+    try:
+        import room
+        held = room.holders("pc")
+        if held:
+            found.append(f"a hold on the PC ({'; '.join(held)})")
+    except Exception:
+        pass
     try:
         import cinema
         if cinema.is_on():

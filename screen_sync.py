@@ -114,6 +114,15 @@ def _confirm(hosts, on):
         time.sleep(POLL)
 
 
+def running():
+    """A strip is following the screen right now: HyperHDR answers and a controller says it is on the live stream."""
+    try:
+        return _rpc({"command": "serverinfo"}) is not None and any(
+            (_controller(host) or (False,))[0] for host in controllers().values())
+    except Exception:
+        return False
+
+
 def status():
     hosts = controllers()
     if _rpc({"command": "serverinfo"}) is None:

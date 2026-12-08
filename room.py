@@ -22,6 +22,11 @@ Three rules every thing here follows:
 
 The projector's picture is the first thing moved here. The rest still act on their own: docs/ROOM.md lists who
 touches what, and what is still to move.
+
+2026-12-07, for night work mode ("DONT sleep the computer to allow the agents to finish running"): the PC is a
+thing too, for one question only. A feature that needs it running holds it "awake", and a rule that would put it
+to sleep by itself (the empty room) reads holders("pc") first. What the owner asks for (sleep_computer, night
+mode) is not a rule and does not read it.
 """
 import json
 import threading
@@ -31,8 +36,10 @@ from pathlib import Path
 PATH = Path(__file__).resolve().parent / "data" / "room.json"
 
 # Per thing, who may hold it, highest first: while two hold it, the one further left has it.
-ORDER = {"projector": ("empty", "night")}
-WHY = {"empty": "the room is empty", "night": "night mode is on"}
+# Night work mode comes last for the projector: it only wants it dark, and night mode asked for after it (the
+# work is done, now sleep) has to be able to put the night display up.
+ORDER = {"projector": ("empty", "night", "work"), "pc": ("work",)}
+WHY = {"empty": "the room is empty", "night": "night mode is on", "work": "night work mode is on"}
 
 _lock = threading.RLock()
 
@@ -81,7 +88,21 @@ class Projector:
         return ("pc" if projector.show_pc() else ""), ""
 
 
-DEVICES = {"projector": Projector()}
+class PC:
+    """Whether a rule may put the PC to sleep: "awake" while a feature needs it running, otherwise "may sleep".
+    Nothing is switched here. A hold is a promise that rules read; Windows itself is told by the holder, on a
+    thread of its own (SetThreadExecutionState only counts for the thread that calls it)."""
+    name = "The PC"
+    usual = "may sleep"
+
+    def look(self):
+        return "lit"            # whoever asks is running on it
+
+    def put(self, want):
+        return want, ""
+
+
+DEVICES = {"projector": Projector(), "pc": PC()}
 
 
 # ---------- what is remembered ----------
@@ -180,6 +201,11 @@ def release(thing, who):
 def holds(thing, who):
     """`who` took the thing and hasn't let go. From memory alone: the thing itself isn't asked."""
     return who in _held(thing)
+
+
+def holders(thing):
+    """Why the thing is held, one phrase per holder, highest first ("night work mode is on"). From memory alone."""
+    return [WHY[who] for who in _held(thing)]
 
 
 def free(thing):

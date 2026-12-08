@@ -89,21 +89,23 @@ SCRIPT = {
 GUARD = {'condition': 'state', 'entity_id': NIGHT, 'state': 'off'}
 
 
-def guard_presence(config):
-    """bedroom_lights_presence with night mode added to its arrive branch."""
+def guard_presence(config, guard=GUARD, name='Night mode'):
+    """bedroom_lights_presence with a mode's switch added to its arrive branch: night mode's, unless another is
+    given (night work mode has the same need, scripts/bedroom_night_work_mode.py)."""
     result = deepcopy(config)
     branches = [b for b in result['actions'][0]['choose']
                 if {'condition': 'trigger', 'id': 'arrive'} in b['conditions']]
     if len(branches) != 1:
         raise ValueError('Expected exactly one arrival branch.')
-    if GUARD not in branches[0]['conditions']:
-        branches[0]['conditions'].append(GUARD)
-    if 'night mode' not in result['description'].lower():
-        result['description'] += ' Night mode (input_boolean.night_mode) also keeps presence from switching them on.'
+    if guard not in branches[0]['conditions']:
+        branches[0]['conditions'].append(guard)
+    if guard['entity_id'] not in result['description']:
+        result['description'] += f" {name} ({guard['entity_id']}) also keeps presence from switching them on."
     return result
 
 
-def _helper(ha, name, icon):
+def _ws(ha, message):
+    """One question over Home Assistant's websocket (helpers and the entity registry are only there)."""
     import aiohttp
     url, token = ha._config()
 
@@ -113,9 +115,13 @@ def _helper(ha, name, icon):
                 await socket.receive_json()
                 await socket.send_json({'type': 'auth', 'access_token': token})
                 await socket.receive_json()
-                await socket.send_json({'id': 1, 'type': 'input_boolean/create', 'name': name, 'icon': icon})
+                await socket.send_json({'id': 1, **message})
                 return await socket.receive_json()
-    answer = asyncio.run(ask())
+    return asyncio.run(ask())
+
+
+def _helper(ha, name, icon):
+    answer = _ws(ha, {'type': 'input_boolean/create', 'name': name, 'icon': icon})
     if not answer.get('success'):
         raise RuntimeError(f'Home Assistant refused the helper {name}: {answer}')
 

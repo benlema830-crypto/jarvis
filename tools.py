@@ -144,6 +144,7 @@ def night_mode(action: str) -> str:
     for "night mode", "sleep mode", "turn on night mode", "night mode off" or "is night mode on?". It ends by
     itself when the PC wakes in the morning. Turning it on puts the PC to sleep by itself: don't call
     sleep_computer as well. Sleep pauses any work running on this PC; the result lists it, pass that on.
+    "Night WORK mode" is a different thing (the room dark, the PC kept awake): that is night_work_mode.
 
     Args:
         action: on, off or status.
@@ -152,6 +153,29 @@ def night_mode(action: str) -> str:
     """
     import night_mode as mode
     return mode.control(action)
+
+
+@beta_tool(eager_input_streaming=True)
+def night_work_mode(action: str) -> str:
+    """Night work mode for the bedroom: everything that glows goes off and this PC stays AWAKE, so agents and
+    other running work finish overnight. The ceiling lights and lamp go off (presence keeps them off), the
+    projector goes dark, the strips behind the monitors, the keyboard and PC lights and both monitors go off, and
+    nothing puts the PC to sleep. Use it for "night work mode", "work night mode", "night work mode off", "is
+    night work mode on?", and for "night mode but keep the computer on" or "make the room dark for the night but
+    let the agents finish". The ears sometimes hear it as "network mode". It is one call: don't also call
+    pc_lights, projector, home_control or night_mode for it, and never sleep_computer.
+
+    It ends when asked, five minutes before the morning alarm, or at 9:30 AM; the desk and the projector then go
+    back to how they were. It does not put the PC to sleep when the work is done.
+
+    Args:
+        action: on, off or status.
+
+    Say only what each part of the result reports; NOT CONFIRMED and NOT DONE must be passed on. When work is
+    running, say in a few words that it carries on.
+    """
+    import night_work
+    return night_work.control(action)
 
 
 @beta_tool(eager_input_streaming=True)
@@ -2480,7 +2504,7 @@ def response_style(settings: str = '{}') -> str:
     return json.dumps(response_settings.update(changes) if changes else response_settings.read())
 
 
-TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, movie_night, wall, projector, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
+TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, night_work_mode, movie_night, wall, projector, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
          look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, press_button, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder, set_alarm,

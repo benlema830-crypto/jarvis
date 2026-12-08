@@ -97,11 +97,7 @@ def _room_lights(on, only=ROOM_LIGHTS):
 
 def _sync_running():
     import screen_sync
-    try:
-        return screen_sync._rpc({"command": "serverinfo"}) is not None and any(
-            (screen_sync._controller(host) or (False,))[0] for host in screen_sync.controllers().values())
-    except Exception:
-        return False
+    return screen_sync.running()
 
 
 def _strips(mode):
