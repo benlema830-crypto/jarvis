@@ -259,6 +259,11 @@ def serve():
                 asked = parse_qs(self.path.partition("?")[2])
                 shown = asked.get("screen", [""])[0]
                 return wall_dash.snapshot(shown if shown.isalpha() else "", symbol=asked.get("symbol", [""])[0]), 200
+            if route == "/wall-live" and get:      # the money screens' prices, asked for every second while one is up
+                import wall_dash
+                from urllib.parse import parse_qs
+                asked = parse_qs(self.path.partition("?")[2])
+                return wall_dash.live(asked.get("screen", [""])[0], asked.get("symbol", [""])[0]), 200
             if route == '/response-settings' and (get or post):
                 import response_settings
                 return response_settings.read() if get else response_settings.update(self.payload(2000)),200

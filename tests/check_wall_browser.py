@@ -169,8 +169,9 @@ def wall_data(state):
     night = night_data(now, "snow", state["occupied"])
     out = {key: night[key] for key in ("now", "utc_offset", "place", "weather", "launch", "iss", "room", "wake")}
     out["launch"]["id"] = "check"
+    live = wall_live(state, trade=False)
     out.update(want={"screen": "market", "hold": False, "until": None, "symbol": "NVDA", "answer": ANSWER, "dark": state["dark"], "at": 0},
-               market=market(now, state["phase"]), ticker=ticker(now, state["phase"]), lab=lab(), agents=agents(now), planes=planes(),
+               market=live["market"], ticker=live["ticker"], live=live["live"], lab=lab(), agents=agents(now), planes=planes(),
                earnings={"at": now, "items": [{"s": "AVGO", "date": "2026-12-09", "when": "after the close", "name": "Broadcom Inc."},
                                               {"s": "COST", "date": "2026-12-10", "when": "after the close", "name": "Costco Wholesale Corporation"},
                                               {"s": "PL", "date": "2026-12-10", "when": "after the close", "name": "Planet Labs PBC"},
@@ -181,6 +182,21 @@ def wall_data(state):
                      "sensor_bed": {"on": False, "level": None, "rgb": None}, "sensor_door": {"on": True, "level": None, "rgb": None},
                      "camera": {"on": True, "level": None, "rgb": None}, "night_mode": {"on": False, "level": None, "rgb": None}})
     return out
+
+
+def wall_live(state, trade=True):
+    """The every-second answer (wall_dash.live): the same made-up morning, with NVDA a little higher at each trade.
+    /wall-data carries the last trade too (trade=False), as the real one does."""
+    state["ticks"] = state.get("ticks", 0) + trade
+    now, phase, step = state["now"], state["phase"], 1 + state["ticks"] / 10000
+    moved = market(now, phase)
+    for one in moved["lists"]:
+        for q in one["items"]:
+            if q["s"] == "NVDA":
+                q["price"] *= step
+    held = ticker(now, phase)
+    held["price"] *= step
+    return {"market": moved, "ticker": held, "live": {"on": True, "at": now}}
 
 
 def serve(state):
@@ -195,6 +211,8 @@ def serve(state):
                 body = (ROOT / "hud" / name).read_bytes()
             elif route == "/wall-data":
                 body, kind = json.dumps(wall_data(state)).encode(), "application/json"
+            elif route == "/wall-live":
+                body, kind = json.dumps(wall_live(state)).encode(), "application/json"
             elif route == "/ui-version":
                 body, kind = b'{"version": "check"}', "application/json"
             else:
@@ -215,6 +233,7 @@ def serve(state):
 EXPECT = {"market": (".tile", 49), "ticker": (".chart-line", 4), "brief": (".mv", 15), "lab": (".lab-bar", 13),
           "jarvis": (".agent", 3), "answer": (".card", 4), "room": (".room-part", 6), "launch": (".launch-count", 1)}
 PAINTED = ("sky", "sunrise", "art")
+LIVE_PRICE = {"market": ".tile[data-key=NVDA]", "ticker": ".tk-price"}
 LIT = """() => { const c = document.getElementById('paint'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
   let lit = 0; for (let i = 0; i < d.length; i += 4 * 211) if (d[i] + d[i + 1] + d[i + 2] > 90) lit++; return lit; }"""
 SPILL = """() => [...document.querySelectorAll('.screen.on *')].filter(n => n.children.length === 0 && n.textContent.trim()
@@ -262,6 +281,13 @@ def main():
                     problems.append(f"{screen}: {found} of '{selector}', expected at least {fewest}")
                 problems += [f"{screen}: text spills out of its box: {what}" for what in page.evaluate(SPILL)]
                 problems += [f"{screen}: falls off the screen: {what}" for what in page.evaluate(OUTSIDE)]
+            if screen in LIVE_PRICE:      # the money screens follow /wall-live every second, and say they are live
+                held = page.evaluate(f"document.querySelector('{LIVE_PRICE[screen]}').dataset.was")
+                page.wait_for_timeout(2200)
+                if page.evaluate(f"document.querySelector('{LIVE_PRICE[screen]}').dataset.was") == held:
+                    problems.append(f"{screen}: the live price did not move")
+                if "Live" not in page.evaluate("document.getElementById('chip').textContent"):
+                    problems.append(f"{screen}: the chip does not say Live")
             if screen in PAINTED and page.evaluate(LIT) < 200:
                 problems.append(f"{screen}: almost nothing is painted")
             if args.shots:

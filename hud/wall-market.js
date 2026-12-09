@@ -6,7 +6,7 @@
    Up is green and down is red because every market screen is; the sign, the arrow and the order say it too. */
 'use strict';
 (() => {
-const { el, svg, spark, keyed, glide, fmt, dir, arrow, clamp } = Wall;
+const { el, svg, spark, keyed, glide, flash, fmt, dir, arrow, clamp } = Wall;
 const FULL = 5;        // a move of this many percent wears the full colour
 const strength = pct => Math.pow(clamp(Math.abs(pct) / FULL), .7);
 const basisWords = { pre: 'Since yesterday’s close', open: 'Today so far', post: 'Today, at the close', closed: 'The last session', always: 'Today' };
@@ -34,7 +34,7 @@ Wall.add('market', {
       return node;
     }, (node, q) => {
       const [name, price, pct, line] = node.children;
-      name.textContent = q.label; price.textContent = fmt.price(q.price); move(pct, q.pct);
+      name.textContent = q.label; price.textContent = fmt.price(q.price); flash(price, q.price); move(pct, q.pct);
       line.replaceChildren(spark(q.spark, dir(q.pct), q.basis === 'pre' ? q.close : q.prev));
     });
     const columns = keyed(lists, d.market.lists, list => list.name, list => {
@@ -61,6 +61,7 @@ Wall.add('market', {
         sym.textContent = q.s;
         pct.replaceChildren(el('i', 'arrow', arrow(q.pct)), document.createTextNode(' ' + fmt.pct(q.pct)));
         price.textContent = fmt.price(q.price);
+        flash(node, q.price, true);      // the whole tile, since its price only shows on the taller ones
         line.replaceChildren(spark(q.spark));
       });
     }));
@@ -151,6 +152,7 @@ Wall.add('ticker', {
         chart(node.children[2], c.points, { say: `${t.s}, ${c.label}` });
       });
     price.replaceChildren(el('span', 'tk-cur', t.currency === 'USD' ? '$' : ''), document.createTextNode(fmt.price(t.price)));
+    flash(price, t.price);
     const lines = [];
     if (t.basis === 'pre') lines.push([t.pct, `${fmt.pct(t.pct)} before the bell`], [t.day, `${fmt.pct(t.day)} yesterday`]);
     else { lines.push([t.day, `${fmt.pct(t.day)} ${t.phase === 'open' || t.phase === 'always' ? 'today' : 'at the close'}`]); if (t.ext) lines.push([t.ext.pct, `${fmt.pct(t.ext.pct)} ${t.ext.label}`]); }

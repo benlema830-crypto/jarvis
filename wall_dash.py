@@ -15,6 +15,9 @@ fetched in the background and kept, so a slow or dead source only leaves its par
     home      the bedroom's lights, fan and presence sensors (only while the room screen is asked for)
     launch    night_dash's next launch, with its YouTube webcast added in the hour around liftoff
 
+While a money screen is up, every trade is laid over those once-a-minute quotes as it happens (live_prices.py,
+2026-12-08: the owner wanted prices that move); live() is the small answer the page asks for every second.
+
 Prices are public quotes from Yahoo Finance: nothing here signs in anywhere, and the Robinhood account is never
 touched (its connection is kept away from Jarvis on purpose). What leaves the PC: ticker symbols to Yahoo, dates
 to Nasdaq's earnings calendar, and the same rounded latitude and longitude the forecast already gets to the
@@ -31,6 +34,7 @@ from pathlib import Path
 import requests
 
 import lab_paper
+import live_prices
 import night_dash
 import wall
 from night_dash import Kept
@@ -643,6 +647,61 @@ WEBCAST = Kept(_webcast, 600, retry=600, keep=3600)
 WEBCAST_WINDOW = (-1800, 3600)     # seconds from liftoff: asked for from an hour before to half an hour after
 TICKERS, _tickers_lock = {}, threading.Lock()
 MARKET_SCREENS = ("market", "ticker", "brief")
+LIVE = live_prices.Stream()
+
+
+def with_live(market, stream=None):
+    """The watchlists, strip and futures with the last trade of each laid over them (live_prices.overlay)."""
+    stream = stream or LIVE
+    if not market:
+        return market
+    fetched = market.get("at")
+
+    def fix(quote, spelled):
+        return live_prices.overlay(quote, stream.tick(spelled), fetched)
+    return {**market, "strip": [fix(q, q["s"]) for q in market["strip"]],
+            "futures": [fix(q, q["s"]) for q in market["futures"]],
+            "lists": [{**one, "items": [fix(q, yahoo(q["s"])) for q in one["items"]]} for one in market["lists"]]}
+
+
+def ticker_with_live(held, stream=None):
+    """One symbol's page with its last trade laid over the numbers and today's chart."""
+    stream = stream or LIVE
+    if not held or held.get("missing"):
+        return held
+    tick = stream.tick(yahoo(held["s"]))
+    out = live_prices.overlay(held, tick, held.get("at"))
+    if out is not held:
+        out["charts"] = [{**c, "points": live_prices.overlay_chart(c["points"], tick)} if c["label"] == "Today" else c
+                         for c in held["charts"]]
+    return out
+
+
+def follow(market, symbol=""):
+    """Ask the live feed for every symbol a money screen shows."""
+    if not market:
+        return
+    wanted = [q["s"] for q in market["strip"] + market["futures"]]
+    wanted += [yahoo(q["s"]) for one in market["lists"] for q in one["items"]]
+    if symbol:
+        wanted.append(yahoo(symbol))
+    LIVE.want(dict.fromkeys(wanted))
+
+
+def live(screen, symbol="", now=None):
+    """What the page asks for every second while a money screen is up: the prices with the latest trades in them,
+    and whether trades are coming in. Answers at once from what is held."""
+    now = now or time.time()
+    if screen not in MARKET_SCREENS:
+        return {"market": None, "ticker": None, "live": LIVE.status(now)}
+    try:
+        symbol = wall.symbol_for(symbol) if symbol else ""
+    except ValueError:
+        symbol = ""
+    market = MARKET.get(now)
+    follow(market, symbol)
+    held = ticker(symbol, now) if screen == "ticker" and symbol else None
+    return {"market": with_live(market), "ticker": ticker_with_live(held), "live": LIVE.status(now)}
 
 
 def snapshot(screen="", now=None, symbol=""):
@@ -678,6 +737,8 @@ def snapshot(screen="", now=None, symbol=""):
     # Prices are worth a look on every screen's first poll (the page decides its turns from them), then only
     # while a screen that shows them is up.
     out["market"] = MARKET.get(now) if screen in MARKET_SCREENS or MARKET.value is None else MARKET.value
+    out["market"] = with_live(out["market"])
+    out["live"] = LIVE.status(now)
     out["earnings"] = EARNINGS.get(now)
     out["lab"] = LAB_STATE.get(now)
     out["agents"] = AGENTS.get(now)
@@ -686,7 +747,9 @@ def snapshot(screen="", now=None, symbol=""):
             out["want"]["symbol"] = wall.symbol_for(symbol)
         except ValueError:
             pass
-    out["ticker"] = ticker(out["want"]["symbol"], now) if screen == "ticker" and out["want"]["symbol"] else None
+    out["ticker"] = ticker_with_live(ticker(out["want"]["symbol"], now)) if screen == "ticker" and out["want"]["symbol"] else None
+    if screen in MARKET_SCREENS:      # the live feed follows what is on the wall, and closes when nothing is
+        follow(out["market"], out["want"]["symbol"] if screen == "ticker" else "")
     out["planes"] = PLANES.get(now) if screen == "sky" else None
     out["home"] = HOME_STATE.get(now) if screen == "room" else None
     return out

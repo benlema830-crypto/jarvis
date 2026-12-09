@@ -155,6 +155,34 @@ const Wall = (() => {
     polling = false;
     pollTimer = setTimeout(refresh, pollAgain ? 0 : wait); pollAgain = false;
   }
+  // The money screens' prices, every second while one is up (/wall-live: each trade laid over the minute's
+  // quotes, live_prices.py). The five-second poll above still brings everything else.
+  const LIVE = new Set(['market', 'ticker', 'brief']);
+  async function liveRefresh() {
+    let wait = 1000;
+    const id = held.id, screen = screens[id];
+    if (data && LIVE.has(id) && held.root && !document.hidden && !document.body.classList.contains('away')) {
+      try {
+        const symbol = params.get('symbol') || data.want.symbol || '';
+        const got = await (await fetch(`/wall-live?screen=${id}&symbol=${encodeURIComponent(symbol)}`, { cache: 'no-store' })).json();
+        if (held.id === id && got.market) {
+          data.market = got.market; data.live = got.live;
+          if (id === 'ticker' && got.ticker) data.ticker = got.ticker;
+          if (screen.update) screen.update(data, held.root);
+        }
+      } catch (error) { wait = 5000; }
+    }
+    setTimeout(liveRefresh, wait);
+  }
+  // A price that changed glows for a moment in the colour of its move, the way a trading app's does.
+  function flash(node, value, ring = false) {
+    const was = parseFloat(node.dataset.was);
+    node.dataset.was = value;
+    if (calm || value == null || Number.isNaN(was) || value === was) return;
+    const colour = getComputedStyle(document.documentElement).getPropertyValue(value > was ? '--up-ink' : '--down-ink').trim();
+    node.animate(ring ? [{ boxShadow: `inset 0 0 0 .2rem ${colour}` }, { boxShadow: 'inset 0 0 0 .2rem transparent' }]
+      : [{ color: colour, textShadow: `0 0 .5em ${colour}` }, {}], { duration: 900, easing: 'ease-out' });
+  }
   async function checkVersion() {   // the page's own files changed on the PC: reload at the next change of screen
     try {
       const found = (await (await fetch('/ui-version', { cache: 'no-store' })).json()).version;
@@ -268,7 +296,8 @@ const Wall = (() => {
     $('weather').textContent = w ? `${w.temp}° ${w.words}` : '';
     $('title').textContent = screen ? text(screen.title, data) : '';
     $('sub').textContent = screen ? text(screen.sub, data) : '';
-    const chip = screen && screen.chip ? text(screen.chip, data) : '';
+    let chip = screen && screen.chip ? text(screen.chip, data) : '';
+    if (chip && LIVE.has(held.id) && data.live && data.live.on) chip += ' · Live';     // trades are coming in
     $('chip').hidden = !chip; $('chip').textContent = chip;
     if (screen && screen.chip) $('chip').dataset.phase = data.market && data.market.session ? data.market.session.phase : '';
   }
@@ -316,10 +345,10 @@ const Wall = (() => {
     addEventListener('resize', resize); resize();
     addEventListener('pointermove', () => { document.body.classList.add('pointing'); clearTimeout(pointing); pointing = setTimeout(() => document.body.classList.remove('pointing'), 3000); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = performance.now(); stayAwake(); } });
-    refresh(); stayAwake(); checkVersion(); setInterval(checkVersion, 120000);
+    refresh(); liveRefresh(); stayAwake(); checkVersion(); setInterval(checkVersion, 120000);
     requestAnimationFrame(frame);
   }
-  return { screens, add: (id, screen) => { screens[id] = screen; }, start, el, svg, spark, keyed, glide, fmt, dir, arrow, clamp, lerp, smooth, calm,
+  return { screens, add: (id, screen) => { screens[id] = screen; }, start, el, svg, spark, keyed, glide, flash, fmt, dir, arrow, clamp, lerp, smooth, calm,
     now: nowMs, view, params, sessionWords, MINUS,
     get data() { return data; }, get held() { return held; }, get frames() { return frames; } };
 })();

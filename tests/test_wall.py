@@ -2,8 +2,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
+import live_prices
 import wall
 import wall_dash
 
@@ -293,6 +295,151 @@ class Quotes(unittest.TestCase):
         long = {"timestamp": list(range(5000)), "indicators": {"quote": [{"close": [1.0] * 5000}]}}
         points = wall_dash.shape_chart(long, most=100)
         self.assertEqual((len(points), points[0][0], points[-1][0]), (100, 0, 4999))
+
+
+# Two messages exactly as Yahoo's live feed sent them to this PC on 2026-12-08 at 11:28 pm.
+NVDA_OVERNIGHT = '{"type":"pricing","message":"CgROVkRBFWamAEMYgOyulMtoKgNOTVMwCDgERf6Ibr9lgOGav9gBBPUCgBQOwP0CsyHZvw=="}'
+BTC = ("CgdCVEMtVVNEFazUOUcYgO+tlMtoIgNVU0QqA0NDQzApOAFF/7jqPUiAgM2+xAFVHVs6R1289TZHZQDYWUJ9Yr44R7ABgIDNvsQB2AEE4AGAgM2+"
+       "xAHoAYCAzb7EAfIBA0JUQ4ECAAAAQBcwc0GJAgAA4gAk3WtC9QIA2FlC/QL/uOo9")
+
+
+class FakeStream:
+    def __init__(self, ticks):
+        self.ticks = ticks
+
+    def tick(self, symbol):
+        return self.ticks.get(symbol)
+
+
+class LivePrices(unittest.TestCase):
+    QUOTE = {"s": "EX", "phase": "open", "basis": "day", "price": 110.0, "close": 110.0, "prev": 100.0, "pct": 10.0,
+             "day": 10.0, "ext": None, "high": 112.0, "low": 99.0, "spark": [100, 105, 110]}
+
+    def trade(self, price, hours=1, at=NOW, high=None, low=None):
+        return {"s": "EX", "price": price, "at": at, "hours": hours, "high": high, "low": low}
+
+    def test_the_feeds_own_messages_are_read(self):
+        nvda = live_prices.decode(NVDA_OVERNIGHT)
+        self.assertEqual((nvda["s"], nvda["price"], nvda["hours"], nvda["at"]), ("NVDA", 128.65, 4, 1796794080.0))
+        btc = live_prices.decode(BTC)          # the bare base64 part reads the same
+        self.assertEqual((btc["s"], btc["price"], btc["hours"], btc["high"], btc["low"]), ("BTC-USD", 47572.67, 1, 47707.11, 46837.73))
+
+    def test_anything_else_is_not_a_price(self):
+        for message in ('{"type":"heartbeat"}', "not base64 at all!", "", "{broken json", '{"type":"pricing","message":"CgROVkRB"}'):
+            self.assertIsNone(live_prices.decode(message))
+
+    def test_a_trade_in_the_session_moves_the_price_the_day_and_the_line(self):
+        out = live_prices.overlay(self.QUOTE, self.trade(115.0, high=115.5), NOW)
+        self.assertEqual((out["price"], out["close"], out["pct"], out["day"], out["high"], out["low"]), (115.0, 115.0, 15.0, 15.0, 115.5, 99.0))
+        self.assertEqual(out["spark"], [100, 105, 115.0])
+        self.assertEqual(self.QUOTE["price"], 110.0)           # the held quote itself is left as it was
+
+    def test_a_trade_from_another_session_or_older_than_the_quote_changes_nothing(self):
+        self.assertIs(live_prices.overlay(self.QUOTE, self.trade(90.0, hours=4), NOW), self.QUOTE)
+        self.assertIs(live_prices.overlay(self.QUOTE, self.trade(90.0, at=NOW - 600), NOW), self.QUOTE)
+        late = {**self.QUOTE, "phase": "post"}
+        self.assertIs(live_prices.overlay(late, self.trade(90.0), NOW), late)
+        self.assertIs(live_prices.overlay(self.QUOTE, None, NOW), self.QUOTE)
+
+    def test_before_the_bell_the_trade_is_the_price_and_the_move_since_the_close(self):
+        early = {**self.QUOTE, "phase": "pre", "basis": "pre", "pct": 0.0}
+        out = live_prices.overlay(early, self.trade(99.0, hours=0), NOW)
+        self.assertEqual((out["price"], out["pct"], out["close"], out["ext"]["label"]), (99.0, -10.0, 110.0, "pre-market"))
+
+    def test_late_trades_are_named_by_their_session_and_leave_the_days_move(self):
+        late = {**self.QUOTE, "phase": "closed"}
+        out = live_prices.overlay(late, self.trade(121.0, hours=4), NOW)
+        self.assertEqual((out["price"], out["pct"], out["ext"]), (110.0, 10.0, {"price": 121.0, "pct": 10.0, "label": "overnight"}))
+        self.assertEqual(live_prices.overlay({**late, "phase": "post"}, self.trade(121.0, hours=2), NOW)["ext"]["label"], "after hours")
+
+    def test_the_days_chart_moves_its_last_bar_then_grows(self):
+        points = [[NOW - 600, 100.0], [NOW - 100, 101.0]]
+        self.assertEqual(live_prices.overlay_chart(points, self.trade(102.0)), [[NOW - 600, 100.0], [NOW - 100, 102.0]])
+        self.assertEqual(live_prices.overlay_chart(points, self.trade(103.0, at=NOW + 250)), [*points, [NOW + 250, 103.0]])
+        self.assertIs(live_prices.overlay_chart(points, self.trade(103.0, at=NOW - 200)), points)
+
+    def test_the_wall_looks_each_symbol_up_as_yahoo_spells_it(self):
+        coin = {**self.QUOTE, "s": "BTC", "phase": "always"}
+        market = {"at": NOW, "strip": [{**self.QUOTE, "s": "^GSPC", "label": "S&P 500"}], "futures": [],
+                  "lists": [{"name": "Crypto", "items": [coin]}], "session": {"phase": "open"}}
+        stream = FakeStream({"BTC-USD": self.trade(120.0), "^GSPC": self.trade(105.0)})
+        out = wall_dash.with_live(market, stream)
+        self.assertEqual((out["lists"][0]["items"][0]["price"], out["strip"][0]["price"]), (120.0, 105.0))
+        self.assertEqual(out["lists"][0]["items"][0]["s"], "BTC")
+        self.assertIsNone(wall_dash.with_live(None, stream))
+
+    def test_one_symbols_page_moves_its_price_and_todays_chart_only(self):
+        today = {"label": "Today", "points": [[NOW - 100, 110.0]], "base": 100.0}
+        month = {"label": "1 month", "points": [[NOW - 86400, 90.0], [NOW - 3600, 110.0]], "base": 90.0}
+        held = {**self.QUOTE, "s": "NVDA", "at": NOW, "charts": [today, month], "news": []}
+        out = wall_dash.ticker_with_live(held, FakeStream({"NVDA": self.trade(111.0)}))
+        self.assertEqual((out["price"], out["charts"][0]["points"], out["charts"][1]), (111.0, [[NOW - 100, 111.0]], month))
+        self.assertIs(wall_dash.ticker_with_live(held, FakeStream({})), held)
+        self.assertEqual(wall_dash.ticker_with_live({"s": "ZZZ", "missing": True}, FakeStream({})), {"s": "ZZZ", "missing": True})
+
+    def test_the_page_asking_for_another_screen_opens_no_feed(self):
+        with mock.patch.object(wall_dash.LIVE, "want") as want:
+            self.assertEqual(wall_dash.live("sky")["market"], None)
+        want.assert_not_called()
+
+
+class Socket:
+    """Stands in for the feed's websocket: hands over the messages queued in it, then is quiet."""
+
+    def __init__(self, messages):
+        self.messages, self.sent = list(messages), []
+
+    async def send_str(self, text):
+        self.sent.append(json.loads(text))
+
+    async def receive(self, timeout=None):  # noqa: ASYNC109 - aiohttp's own signature
+        import asyncio
+        if self.messages:
+            return SimpleNamespace(type="TEXT", data=self.messages.pop(0))
+        await asyncio.sleep(0.02)
+        raise asyncio.TimeoutError
+
+
+class LiveFeed(unittest.TestCase):
+    def test_it_follows_what_is_asked_and_closes_when_stopped(self):
+        import contextlib
+        import time
+        socket = Socket([NVDA_OVERNIGHT, '{"type":"heartbeat"}'])
+
+        @contextlib.asynccontextmanager
+        async def connect():
+            yield socket
+        stream = live_prices.Stream(connect=connect)
+        self.addCleanup(stream.stop)
+        stream.want(["NVDA", "TSLA"])
+        for _ in range(200):
+            if stream.tick("NVDA"):
+                break
+            time.sleep(0.01)
+        self.assertEqual(stream.tick("NVDA")["price"], 128.65)
+        self.assertEqual(socket.sent[0], {"subscribe": ["NVDA", "TSLA"]})
+        self.assertTrue(stream.status()["on"])
+        stream.want(["NVDA"])
+        for _ in range(200):
+            if len(socket.sent) > 1:
+                break
+            time.sleep(0.01)
+        self.assertEqual(socket.sent[1], {"unsubscribe": ["TSLA"]})
+        stream.stop()
+        self.assertFalse(stream.thread.is_alive())
+        self.assertFalse(stream.status()["on"])
+
+    def test_it_closes_by_itself_when_nothing_asks(self):
+        import contextlib
+
+        @contextlib.asynccontextmanager
+        async def connect():
+            yield Socket([])
+        stream = live_prices.Stream(connect=connect, idle=0.1)
+        self.addCleanup(stream.stop)
+        stream.want(["NVDA"])
+        stream.thread.join(3)
+        self.assertFalse(stream.thread.is_alive())
 
 
 class OtherFeeds(unittest.TestCase):
