@@ -263,9 +263,23 @@ class Quotes(unittest.TestCase):
             "instrumentType": "EQUITY", "hasPrePostMarketData": True, "regularMarketDayHigh": 112, "regularMarketDayLow": 99}
 
     def test_where_the_day_is(self):
-        for when, word in ((NOW - 3600, "pre"), (NOW, "open"), (NOW + 30000, "post"), (NOW + 40000, "closed"), (NOW - 9000, "closed")):
+        for when, word in ((NOW - 3600, "pre"), (NOW, "open"), (NOW + 30000, "post"), (NOW - 9000, "night"), (NOW - 7200 - 8 * 3600, "closed")):
             self.assertEqual(wall_dash.phase(self.META, when), word)
         self.assertEqual(wall_dash.phase({"instrumentType": "CRYPTOCURRENCY"}, NOW), "always")
+
+    def test_the_night_session_is_the_seven_hours_before_pre_market_on_trading_days_only(self):
+        # NOW's pre-market starts on a Friday: Thursday night is a night session, Friday night is not (no Saturday).
+        self.assertTrue(wall_dash.night(self.META, NOW - 7200 - 7 * 3600))
+        self.assertFalse(wall_dash.night(self.META, NOW - 7200 - 7 * 3600 - 60))
+        self.assertEqual(wall_dash.phase(self.META, NOW + 40000), "closed")       # Friday after hours are over
+        self.assertTrue(wall_dash.night(self.META, NOW + 86400 * 3 - 9000))         # Sunday night, Yahoo still on Friday
+        self.assertFalse(wall_dash.night({**self.META, "instrumentType": "INDEX"}, NOW - 9000))
+        self.assertFalse(wall_dash.night({"instrumentType": "EQUITY"}, NOW - 9000))
+
+    def test_overnight_the_price_is_the_latest_trade_and_the_move_since_the_close(self):
+        quote = wall_dash.shape_quote("EX", {**self.META, "fulldayPrice": 99.0}, [], NOW - 9000)
+        self.assertEqual((quote["phase"], quote["price"], quote["pct"], quote["basis"], quote["close"]), ("night", 99.0, -10.0, "pre", 110.0))
+        self.assertEqual(quote["ext"]["label"], "overnight")
 
     def test_in_the_session_the_move_is_the_days(self):
         quote = wall_dash.shape_quote("EX", self.META, [100, None, 105, 110], NOW)
@@ -283,9 +297,10 @@ class Quotes(unittest.TestCase):
         quote = wall_dash.shape_quote("EX", {**self.META, "fulldayPrice": 110.0}, [], NOW - 3600)
         self.assertEqual((quote["pct"], quote["basis"]), (0.0, "pre"))
 
-    def test_after_hours_keeps_the_days_move_and_adds_the_late_one(self):
+    def test_after_hours_the_price_is_the_latest_trade_and_the_close_is_kept_apart(self):
         quote = wall_dash.shape_quote("EX", {**self.META, "fulldayPrice": 99.0}, [], NOW + 30000)
-        self.assertEqual((quote["pct"], quote["ext"]["pct"], quote["ext"]["label"]), (10.0, -10.0, "after hours"))
+        self.assertEqual((quote["price"], quote["pct"], quote["day"], quote["close"]), (99.0, -1.0, 10.0, 110.0))
+        self.assertEqual((quote["ext"]["pct"], quote["ext"]["label"]), (-10.0, "after hours"))
 
     def test_no_price_is_no_quote(self):
         self.assertIsNone(wall_dash.shape_quote("EX", {"previousClose": 5}, [], NOW))
@@ -356,11 +371,18 @@ class LivePrices(unittest.TestCase):
         out = live_prices.overlay(early, self.trade(99.0, hours=0), NOW)
         self.assertEqual((out["price"], out["pct"], out["close"], out["ext"]["label"]), (99.0, -10.0, 110.0, "pre-market"))
 
-    def test_late_trades_are_named_by_their_session_and_leave_the_days_move(self):
-        late = {**self.QUOTE, "phase": "closed"}
-        out = live_prices.overlay(late, self.trade(121.0, hours=4), NOW)
-        self.assertEqual((out["price"], out["pct"], out["ext"]), (110.0, 10.0, {"price": 121.0, "pct": 10.0, "label": "overnight"}))
-        self.assertEqual(live_prices.overlay({**late, "phase": "post"}, self.trade(121.0, hours=2), NOW)["ext"]["label"], "after hours")
+    def test_after_hours_the_trade_is_the_price_and_the_close_is_kept_apart(self):
+        late = {**self.QUOTE, "phase": "post"}
+        out = live_prices.overlay(late, self.trade(121.0, hours=2), NOW)
+        self.assertEqual((out["price"], out["pct"], out["day"], out["close"]), (121.0, 21.0, 10.0, 110.0))
+        self.assertEqual(out["ext"], {"price": 121.0, "pct": 10.0, "label": "after hours"})
+
+    def test_in_the_night_session_the_trade_is_the_price_and_the_move_since_the_close(self):
+        night = {**self.QUOTE, "phase": "night", "basis": "pre", "pct": 0.0}
+        out = live_prices.overlay(night, self.trade(99.0, hours=4, at=NOW - 3 * 3600), NOW)     # a quiet stock's last trade
+        self.assertEqual((out["price"], out["pct"], out["ext"]["label"], out["spark"][-1]), (99.0, -10.0, "overnight", 99.0))
+        self.assertIs(live_prices.overlay(night, self.trade(99.0, hours=4, at=NOW - 7 * 3600), NOW), night)  # too old
+        self.assertIs(live_prices.overlay(night, self.trade(99.0, hours=1), NOW), night)                    # the day's
 
     def test_the_days_chart_moves_its_last_bar_then_grows(self):
         points = [[NOW - 600, 100.0], [NOW - 100, 101.0]]

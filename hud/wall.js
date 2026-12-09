@@ -333,6 +333,7 @@ const Wall = (() => {
     if (session.phase === 'pre') return left > 0 ? `Pre-market · opens in ${fmt.span(left)}` : 'Pre-market';
     if (session.phase === 'open') return left > 0 ? `Market open · closes in ${fmt.span(left)}` : 'Market open';
     if (session.phase === 'post') return 'After hours';
+    if (session.phase === 'night') return left > 0 ? `Overnight session · pre-market in ${fmt.span(left)}` : 'Overnight session';
     if (session.opens && session.opens > s) {
       const day = session.opens - s < 86400 && new Date(session.opens * 1000).getDate() === new Date(ms).getDate() ? '' : fmt.weekday(session.opens * 1000).slice(0, 3) + ' ';
       return `Market closed · opens ${day}${fmt.clock(session.opens * 1000)} ${fmt.ampm(session.opens * 1000)}`;

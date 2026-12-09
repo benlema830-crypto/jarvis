@@ -261,7 +261,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--shots")
     parser.add_argument("--at", default="2026-12-04T08:15")
-    parser.add_argument("--phase", default="pre", choices=("pre", "open", "post", "closed"))
+    parser.add_argument("--phase", default="pre", choices=("pre", "open", "post", "night", "closed"))
     parser.add_argument("--size", default="1920x1080")
     parser.add_argument("--wait", type=float, default=2.5)
     parser.add_argument("--only")

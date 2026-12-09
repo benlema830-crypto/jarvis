@@ -9,7 +9,8 @@
 const { el, svg, spark, keyed, glide, flash, fmt, dir, arrow, clamp } = Wall;
 const FULL = 5;        // a move of this many percent wears the full colour
 const strength = pct => Math.pow(clamp(Math.abs(pct) / FULL), .7);
-const basisWords = { pre: 'Since yesterday’s close', open: 'Today so far', post: 'Today, at the close', closed: 'The last session', always: 'Today' };
+// Every price is the latest trade in any session; the move is the day's, or since the last close at night and before the bell.
+const basisWords = { pre: 'Since yesterday’s close', open: 'Today so far', post: 'Today, with after hours', night: 'Overnight, since the close', closed: 'The last session', always: 'Today' };
 const everything = d => { const seen = new Map(); for (const list of d.market.lists) for (const q of list.items) if (q.s !== 'VIX' && !seen.has(q.s)) seen.set(q.s, q); return [...seen.values()]; };
 function move(node, pct, text) {     // "▲ +1.47%" in the colour of its direction
   node.dataset.dir = dir(pct);
@@ -25,8 +26,8 @@ Wall.add('market', {
   mount(root) { root.append(el('div', 'strip'), el('div', 'lists')); },
   update(d, root) {
     if (!d.market) return;
-    const [strip, lists] = root.children, early = d.market.session.phase === 'pre';
-    // Before the bell the index futures say more than yesterday's index closes.
+    const [strip, lists] = root.children, early = ['pre', 'night'].includes(d.market.session.phase);
+    // Overnight and before the bell the index futures say more than the indexes' last closes.
     const top = early && d.market.futures.length >= 4 ? [...d.market.futures.slice(0, 4), ...d.market.strip.slice(4)] : d.market.strip;
     keyed(strip, top, q => q.label, () => {
       const node = el('div', 'stat');
@@ -154,7 +155,8 @@ Wall.add('ticker', {
     price.replaceChildren(el('span', 'tk-cur', t.currency === 'USD' ? '$' : ''), document.createTextNode(fmt.price(t.price)));
     flash(price, t.price);
     const lines = [];
-    if (t.basis === 'pre') lines.push([t.pct, `${fmt.pct(t.pct)} before the bell`], [t.day, `${fmt.pct(t.day)} yesterday`]);
+    if (t.basis === 'pre' && t.phase === 'night') lines.push([t.pct, `${fmt.pct(t.pct)} overnight`], [t.day, `${fmt.pct(t.day)} at the close`]);
+    else if (t.basis === 'pre') lines.push([t.pct, `${fmt.pct(t.pct)} before the bell`], [t.day, `${fmt.pct(t.day)} yesterday`]);
     else { lines.push([t.day, `${fmt.pct(t.day)} ${t.phase === 'open' || t.phase === 'always' ? 'today' : 'at the close'}`]); if (t.ext) lines.push([t.ext.pct, `${fmt.pct(t.ext.pct)} ${t.ext.label}`]); }
     keyed(moves, lines, (line, i) => lines.indexOf(line), () => el('p', 'tk-move'), (node, line) => move(node, line[0], line[1]));
     const facts = [];
@@ -188,7 +190,7 @@ const dateWords = (iso, nowMs) => {
   return days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : fmt.day(day.getTime());
 };
 Wall.add('brief', {
-  title: d => ({ pre: 'Before the bell', open: 'The day so far', post: 'After the bell' })[d.market && d.market.session.phase] || 'Markets, in brief',
+  title: d => ({ pre: 'Before the bell', open: 'The day so far', post: 'After the bell', night: 'Overnight' })[d.market && d.market.session.phase] || 'Markets, in brief',
   sub: d => d.market ? basisWords[d.market.session.phase] || '' : '',
   chip: d => d.market ? Wall.sessionWords(d.market.session, Wall.now()) : '',
   ready: d => !!(d.market && d.market.futures.length && d.market.lists.length),

@@ -122,8 +122,29 @@ def thin(values, most):
     return [values[round(i * step)] for i in range(most)]
 
 
+NIGHT = 7 * 3600     # the exchanges' night session: the seven hours before pre-market, 8 pm to 3 am here
+NIGHT_KINDS = ("EQUITY", "ETF")      # what trades in it (indexes are not traded; futures keep their own hours)
+
+
+def night(meta, now):
+    """Is it the night session for this symbol? Nasdaq and NYSE Arca began trading stocks 23 hours a weekday on
+    2026-12-06: a night session from 9 pm to 4 am New York time, then pre-market. Yahoo's trading periods don't
+    list it (seen 2026-12-08), so it is found as the seven hours before Yahoo's next pre-market start. That start
+    already skips weekends and holidays, so Friday and Saturday nights, and the night before a holiday, are not
+    night sessions."""
+    if meta.get("instrumentType") not in NIGHT_KINDS:
+        return False
+    start = _number(((meta.get("currentTradingPeriod") or {}).get("pre") or {}).get("start"))
+    if start is None:
+        return False
+    while start <= now:          # Yahoo is still showing the day that has just ended: the next one is a day on
+        start += 86400
+    return start - NIGHT <= now and datetime.datetime.fromtimestamp(start).weekday() < 5
+
+
 def phase(meta, now):
-    """Where this symbol's trading day is: pre, open, post, closed, or always for a coin that never stops."""
+    """Where this symbol's trading day is: pre, open, post, night (the night session), closed, or always for a
+    coin that never stops."""
     if meta.get("instrumentType") == "CRYPTOCURRENCY":
         return "always"
     periods = meta.get("currentTradingPeriod") or {}
@@ -131,13 +152,18 @@ def phase(meta, now):
         span = periods.get(name) or {}
         if _number(span.get("start")) is not None and span["start"] <= now < (span.get("end") or 0):
             return word
-    return "closed"
+    return "night" if night(meta, now) else "closed"
+
+
+LATE_WORDS = {"pre": "pre-market", "night": "overnight"}
 
 
 def shape_quote(symbol, meta, closes, now):
-    """One symbol for the wall, from Yahoo's chart answer. `pct` is the move to read at a glance: before the bell
-    it is the move since yesterday's close (when the symbol trades early at all), otherwise the day's move.
-    None when Yahoo has no price for it."""
+    """One symbol for the wall, from Yahoo's chart answer. `price` is always the latest trade, in any session
+    (asked for 2026-12-08: live prices around the clock). `pct` is the move to read at a glance: in the session
+    and after it, the move since the day before's close; in the night session and before the bell, the move since
+    the last close (basis "pre"), when the symbol trades then at all. `close` and `day` stay the regular
+    session's. None when Yahoo has no price for it."""
     price, prev = _number(meta.get("regularMarketPrice")), _number(meta.get("previousClose") or meta.get("chartPreviousClose"))
     if not price or not prev:
         return None
@@ -145,13 +171,14 @@ def shape_quote(symbol, meta, closes, now):
     day = (price / prev - 1) * 100
     late = _number(meta.get("fulldayPrice"))
     ext = None
-    if where in ("pre", "post", "closed") and meta.get("hasPrePostMarketData") and late and abs(late - price) > price * 1e-6:
-        ext = {"price": late, "pct": round((late / price - 1) * 100, 2), "label": "pre-market" if where == "pre" else "after hours"}
-    early = where == "pre" and bool(meta.get("hasPrePostMarketData"))
+    if where != "open" and where != "always" and meta.get("hasPrePostMarketData") and late and abs(late - price) > price * 1e-6:
+        ext = {"price": late, "pct": round((late / price - 1) * 100, 2), "label": LATE_WORDS.get(where, "after hours")}
+    early = where in ("pre", "night") and bool(meta.get("hasPrePostMarketData"))
+    latest = ext["price"] if ext else price
     return {"s": symbol, "name": str(meta.get("shortName") or meta.get("longName") or symbol)[:40],
             "kind": str(meta.get("instrumentType") or "").lower(), "phase": where,
-            "price": late if early and ext else price, "close": price, "prev": prev,
-            "pct": (ext["pct"] if ext else 0.0) if early else round(day, 2), "basis": "pre" if early else "day",
+            "price": latest, "close": price, "prev": prev,
+            "pct": (ext["pct"] if ext else 0.0) if early else round((latest / prev - 1) * 100, 2), "basis": "pre" if early else "day",
             "day": round(day, 2), "ext": ext, "high": _number(meta.get("regularMarketDayHigh")),
             "low": _number(meta.get("regularMarketDayLow")), "spark": thin(closes, SPARK_POINTS)}
 
@@ -178,7 +205,7 @@ def session(quote, meta_periods, now):
     regular, pre, post = (periods.get(k) or {} for k in ("regular", "pre", "post"))
     where = quote["phase"] if quote else "closed"
     change = {"pre": regular.get("start"), "open": regular.get("end"), "post": post.get("end")}.get(where)
-    if where == "closed" and (pre.get("start") or 0) > now:
+    if where in ("closed", "night") and (pre.get("start") or 0) > now:
         change = pre["start"]
     return {"phase": where, "change": change, "opens": regular.get("start"), "closes": regular.get("end")}
 
@@ -199,7 +226,7 @@ def _market():
               "lists": [{"name": name, "items": [q for q in (named(s) for s in symbols) if q]} for name, symbols in mine.items()],
               "strip": [q for q in (({**quotes[y], "s": y, "label": label} if y in quotes else None) for label, y in STRIP) if q],
               "futures": [q for q in (({**quotes[y], "s": y, "label": label} if y in quotes else None) for label, y in FUTURES) if q]}
-    MARKET.seconds = 60 if result["session"]["phase"] in ("pre", "open", "post") else 300
+    MARKET.seconds = 60 if result["session"]["phase"] in ("pre", "open", "post", "night") else 300
     return result
 
 

@@ -43,7 +43,7 @@ body.bare .top { opacity: 0; }
 .chip { align-self: center; font-size: 1.35rem; color: var(--ink); background: var(--raise); padding: .42rem 1rem .36rem; border-radius: 2rem; }
 .chip::before { content: ""; display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .6rem; background: var(--faint); }
 .chip[data-phase=open]::before { background: var(--up-ink); }
-.chip[data-phase=pre]::before, .chip[data-phase=post]::before { background: var(--warn); }
+.chip[data-phase=pre]::before, .chip[data-phase=post]::before, .chip[data-phase=night]::before { background: var(--warn); }
 body.painted .top { text-shadow: 0 0 1.2rem rgba(0, 0, 0, .55); }
 body.painted .chip { background: rgba(8, 12, 20, .5); }
 

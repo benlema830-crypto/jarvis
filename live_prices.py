@@ -8,7 +8,8 @@ last trade of every symbol. Tried from this PC that night: Bitcoin, Ether and NV
 several times a second, and so did TSLA's and AAPL's. Futures did not: in 40 seconds that night the S&P,
 Nasdaq, Dow, oil and gold futures sent nothing, and the dollar index's trades were ten minutes old (Yahoo delays
 those), so they stay on the once-a-minute numbers. Whether the indexes (^GSPC and the rest) stream in the day is
-not yet seen.
+not yet seen. Same night the owner asked for live prices around the clock: a stock's price is now its latest
+trade in every session, the exchanges' new night session included (wall_dash.night).
 
 The feed is not a published service, so nothing depends on it: when it is down, or changes its messages, the
 screens go on with the once-a-minute numbers. The connection is opened only while a screen asks (want()) and
@@ -33,6 +34,7 @@ HEADERS = {"Origin": "https://finance.yahoo.com",
                          "Chrome/131.0 Safari/537.36"}
 IDLE = 300            # seconds without a screen asking before the connection is closed
 FRESH = 90            # a trade older than this before the quote it would change was fetched is left out
+LATE_FRESH = 6 * 3600     # the same for a trade outside the regular session (never reaches back over a weekend)
 PRE, REGULAR, POST, EXTENDED, OVERNIGHT = 0, 1, 2, 3, 4
 HOURS_WORDS = {PRE: "pre-market", POST: "after hours", EXTENDED: "after hours", OVERNIGHT: "overnight"}
 
@@ -96,12 +98,16 @@ def _neat(value):
 
 def overlay(quote, tick, fetched):
     """The quote (wall_dash.shape_quote's shape) with the last trade laid over it, or the quote unchanged when the
-    trade does not belong: from another session than the one the quote is in, or older than the quote itself.
-    `fetched` is when the quote was fetched, in seconds."""
-    if not quote or not tick or tick["at"] < (fetched or 0) - FRESH:
+    trade does not belong: from another session than the one the quote is in, or older than the quote itself
+    (a trade outside the regular session may be up to LATE_FRESH older: a quiet stock trades rarely at night,
+    and the minute's quote has its last trade too). `fetched` is when the quote was fetched, in seconds.
+    The price is always the trade; the move follows shape_quote's rules."""
+    if not quote or not tick:
         return quote
     price, where = tick["price"], quote.get("phase")
     regular = tick["hours"] == REGULAR
+    if tick["at"] < (fetched or 0) - (FRESH if regular else LATE_FRESH):
+        return quote
     out = dict(quote)
     if where in ("open", "always") and regular:
         prev = quote.get("prev")
@@ -113,15 +119,14 @@ def overlay(quote, tick, fetched):
             out["pct"] = day
         out["high"] = max(v for v in (quote.get("high"), tick["high"], price) if v)
         out["low"] = min(v for v in (quote.get("low"), tick["low"], price) if v)
-    elif where in ("pre", "post", "closed") and not regular:
-        close = quote.get("close")
-        if not close:
+    elif where in ("pre", "night", "post", "closed") and not regular:
+        close, prev = quote.get("close"), quote.get("prev")
+        if not close or not prev:
             return quote
-        ext = {"price": price, "pct": round((price / close - 1) * 100, 2),
-               "label": "pre-market" if where == "pre" else HOURS_WORDS.get(tick["hours"], "after hours")}
-        out.update(ext=ext, live=tick["at"])
-        if quote.get("basis") == "pre":
-            out.update(price=price, pct=ext["pct"])
+        label = {"pre": "pre-market", "night": "overnight"}.get(where) or HOURS_WORDS.get(tick["hours"], "after hours")
+        ext = {"price": price, "pct": round((price / close - 1) * 100, 2), "label": label}
+        out.update(ext=ext, live=tick["at"], price=price)
+        out["pct"] = ext["pct"] if quote.get("basis") == "pre" else round((price / prev - 1) * 100, 2)
     else:
         return quote
     if quote.get("spark"):
