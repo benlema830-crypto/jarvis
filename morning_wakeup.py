@@ -266,6 +266,12 @@ def keep_awake_window(now):
 
 
 def _stay_awake(on):
+    """Tell Windows the system is needed (or no longer), for the calling thread. Said again every loop while needed.
+    On 2026-12-08 a try-out alarm (18:40) had the PC woken by Home Assistant at 18:35, and Windows put it back to
+    sleep as idle at 18:40:12, four seconds into the ring; it rang in full only when the owner touched the PC at
+    18:49. The request had been made at 18:30, before the PC slept, and only once. Measured the same evening: a
+    request made before a sleep is gone after the wake (Windows' combined state read 0 just after a timer woke the
+    PC, with this request and Jarvis's own made before it), and the same request made again read 1 at once."""
     import ctypes
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
     ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0))
@@ -713,7 +719,7 @@ def start(put, briefing, last_user_turn, speaker_ready=None, bed_state=None, spe
                 alarm.prepare()
                 alarm.poll()
                 wanted = alarm.woke_at is not None or keep_awake_window(datetime.datetime.now())
-                if wanted != awake:  # the execution state belongs to this thread, so set it here
+                if wanted or wanted != awake:  # this thread's own; again each loop, a sleep drops it
                     _stay_awake(wanted)
                     awake = wanted
             except Exception:

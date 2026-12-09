@@ -295,8 +295,9 @@ _kept = [None]
 
 
 def _keep_awake(on):
-    """Tell Windows the system is needed (or no longer). Counts for the calling thread, so the watcher calls it."""
-    if _kept[0] == on:
+    """Tell Windows the system is needed (or no longer). Counts for the calling thread, so the watcher calls it.
+    "Needed" is said again on every look: Windows drops a request made before a sleep (see morning_wakeup._stay_awake)."""
+    if _kept[0] == on and not on:
         return
     _kept[0] = on
     import ctypes

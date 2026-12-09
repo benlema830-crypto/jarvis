@@ -396,8 +396,9 @@ def control(action):
 # ---------- the watcher ----------
 
 def _awake(on):
-    """Tell Windows the system is needed (or no longer). Counts for the calling thread, so the watcher calls it."""
-    if _kept[0] == on:
+    """Tell Windows the system is needed (or no longer). Counts for the calling thread, so the watcher calls it.
+    "Needed" is said again on every look: Windows drops a request made before a sleep (see morning_wakeup._stay_awake)."""
+    if _kept[0] == on and not on:
         return
     import ctypes
     told = ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x00000001 if on else 0))
