@@ -13,7 +13,8 @@ _lock = threading.RLock()
 def read():
     with _lock:
         try:
-            value = json.loads(PATH.read_text(encoding="utf-8"))
+            # utf-8-sig: a PowerShell edit adds a BOM, and on 2026-12-09 that kept Jarvis from starting.
+            value = json.loads(PATH.read_text(encoding="utf-8-sig"))
             return value if isinstance(value, dict) else {}
         except FileNotFoundError:
             return {}

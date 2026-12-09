@@ -17,6 +17,17 @@ def _save_voice(path, ready, start, finished):
 
 
 class PreferenceWritersTest(unittest.TestCase):
+    def test_a_file_saved_by_powershell_still_reads(self):
+        # 2026-12-09: a PowerShell edit saved the file with a UTF-8 BOM and Jarvis
+        # would not start.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "preferences.json"
+            path.write_bytes(b'\xef\xbb\xbf{"listening_mode": "wake"}')
+            with patch.object(preferences, "PATH", path):
+                self.assertEqual(preferences.read(), {"listening_mode": "wake"})
+                preferences.update(room_power=False)
+            self.assertFalse(path.read_bytes().startswith(b"\xef\xbb\xbf"))
+
     def test_two_processes_keep_each_others_changes(self):
         spawn = multiprocessing.get_context("spawn")
         ready, start, finished = (spawn.Event() for _ in range(3))
