@@ -476,6 +476,7 @@ class TheOtherFeatures(Bedroom):
     def test_the_empty_room_rule_does_not_sleep_a_held_pc(self):
         import tools
         with mock.patch.object(tools, "running_work", return_value=[]), \
+                mock.patch.object(room_power, "_remote", return_value=[]), \
                 mock.patch.dict("sys.modules", {"cinema": mock.Mock(is_on=lambda: False)}):
             self.assertEqual(room_power._busy(), [])
             night_work.control("on")

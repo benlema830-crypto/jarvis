@@ -78,7 +78,9 @@ hold stops counting the moment the thing is found lit.
 ### PC sleep and wake
 
 - `night_mode.sleep_pc`: 15 seconds after night mode goes on.
-- `room_power`: after 90 empty minutes and a look with the camera; held off by running work or a film.
+- `room_power`: after 90 empty minutes and a look with the camera; held off by running work, a film, or remote
+  use (the owner's phone away from home, a Claude session in the last 90 minutes, a Chrome Remote Desktop
+  connection). The owner switches it with the `empty_room_rule` tool (preferences `room_power`), no restart.
 - `tools.sleep_computer`: the owner's ask. All three go through `tools._suspend`.
 - Kept awake by `room_power._keep_awake` (while night mode is off), `wall.hold_display` (during a film) and
   `night_work` (while night work mode is on: its watcher tells Windows, and it holds `"pc"` in `room.py`).

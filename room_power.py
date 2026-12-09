@@ -15,6 +15,16 @@ camera, because every sensor can miss a person lying still:
     (input_boolean.pc_wake_on_entry) and the PC goes to sleep.
 Work that sleep would pause (an agent, an away job, a build, research, a film on the wall) holds it off until done.
 
+Remote use holds it off too. Asked for 2026-12-09, after it slept the PC at 12:28 and 2:37 while the owner was at
+work using it through Claude remote control: "I work on my computer at work using Remote Desktop and using Claude
+remote control". So the PC stays awake while the owner's phone is away from home, within EMPTY_SECONDS of the
+owner's last turn in a Claude Code session (any transcript under ~/.claude/projects except Jarvis's own brain,
+which writes entrypoint "sdk-py"), and while Chrome Remote Desktop has a connection (remoting_desktop.exe runs only
+then).
+
+The owner switches the rule on and off with switch() (the empty_room_rule tool; preferences: room_power). It takes
+effect on the next look, and switching it back on starts a fresh hour and a half.
+
 Coming back. The PC is asleep, so Home Assistant does that part (automation bedroom_pc_wake_on_entry, built by
 scripts/bedroom_room_power.py): the door-side sensor or the camera sees someone, that switch is on, night mode is
 off and the owner's phone is home: wake packets to the PC. When Jarvis finds the PC awake again and sees a sign
@@ -31,6 +41,7 @@ back first (a walk-in, a text, a key, or Home Assistant's script.wake_pc_test).
 """
 import datetime
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -52,6 +63,9 @@ ASKED_WAIT = 45             # this long after this rule asked for sleep, the PC 
 ARMED = 'input_boolean.pc_wake_on_entry'
 PATH = Path(__file__).resolve().parent / 'data' / 'room-power.json'
 TRY = PATH.with_name('room-power-try')
+CLAUDE_PROJECTS = Path.home() / '.claude' / 'projects'
+OWN_BRAIN = 'sdk-py'                        # the entrypoint Jarvis's own Claude brain writes in its transcripts
+REMOTE_DESKTOP = 'remoting_desktop.exe'     # Chrome Remote Desktop's process for a connected client
 
 
 def _since(state):
@@ -65,8 +79,9 @@ class Follower:
     """The rule itself. Everything it touches is handed in, so tests run it against a pretend room."""
 
     def __init__(self, read_state, idle, anyone, working, night, sleep, dark, light, arm, screens, awake, kick,
-                 clock=time.time, say=print, load=dict, save=lambda **changes: None):
+                 clock=time.time, say=print, load=dict, save=lambda **changes: None, enabled=lambda: True):
         self.read_state, self.idle, self.anyone, self.working, self.night = read_state, idle, anyone, working, night
+        self.enabled, self.off = enabled, False
         self.sleep, self.dark, self.light, self.arm, self.screens = sleep, dark, light, arm, screens
         self.awake, self.kick, self.clock, self.say, self.save = awake, kick, clock, say, save
         saved = load()
@@ -107,6 +122,14 @@ class Follower:
     def poll(self):
         """One look at the room. What was decided, or None when there was nothing to decide."""
         now = self.clock()
+        if not self.enabled():
+            self.off, self.last = True, now
+            self.awake(not self.night())    # still no sleep timer behind a PC woken over the network
+            return 'off'
+        if self.off:                        # switched back on: a fresh hour and a half
+            self.off = False
+            self.seen = self.last = now
+            self.next_look, self.blind, self.held = 0.0, 0, None
         woke = now - self.last >= WAKE_GAP or (self.asked is not None and now - self.asked >= ASKED_WAIT)
         try:
             return self._decide(now, woke)
@@ -220,6 +243,8 @@ class Follower:
     def describe(self):
         now = self.clock()
         left = EMPTY_SECONDS - (now - self.seen)
+        if not self.enabled():
+            return "The empty-room rule is switched off: the PC never sleeps because the room is empty."
         if self.night():
             return "Night mode is on, so the empty-room rule is resting: night mode decides when the PC sleeps."
         dark = " The projector is dark because the room was empty; it lights when someone is seen." if self.is_dark else ""
@@ -264,7 +289,74 @@ def _busy():
             found.append("movie night")
     except Exception:
         pass
+    try:
+        import home_assistant
+        import psutil
+        running = {(p.info['name'] or '').lower() for p in psutil.process_iter(['name'])}
+        found += _remote(lambda entity: home_assistant._api('GET', f'/api/states/{entity}'), CLAUDE_PROJECTS, running)
+    except Exception as error:
+        print(f"(Room power: could not check for remote use: {type(error).__name__}: {error})", flush=True)
     return found
+
+
+def _remote(read_state, projects, running, now=None):
+    """Signs the owner is using the PC from somewhere else, as short phrases (see the module's docstring)."""
+    from presence_greeting import PERSON
+    now = time.time() if now is None else now
+    found = []
+    try:
+        if read_state(PERSON).get('state') not in (None, 'home', 'unknown', 'unavailable'):
+            found.append("your phone is away from home")
+    except Exception:
+        pass        # Home Assistant can't say: the rule works as it did before
+    if _claude_used(projects, now):
+        found.append("a Claude session used in the last hour and a half")
+    if REMOTE_DESKTOP in running:
+        found.append("a Chrome Remote Desktop connection")
+    return found
+
+
+def _claude_used(projects, now):
+    """True when one of the owner's own Claude Code transcripts changed within EMPTY_SECONDS."""
+    try:
+        files = list(projects.glob('*/*.jsonl'))
+    except OSError:
+        return False
+    for path in files:
+        try:
+            if now - path.stat().st_mtime >= EMPTY_SECONDS:
+                continue
+            with open(path, 'rb') as handle:
+                handle.seek(max(0, handle.seek(0, 2) - 65536))
+                tail = handle.read().decode('utf-8', 'replace')
+        except OSError:
+            continue
+        entrypoints = re.findall(r'"entrypoint"\s*:\s*"([^"]*)"', tail)
+        if not entrypoints or entrypoints[-1] != OWN_BRAIN:
+            return True
+    return False
+
+
+def switch(value=''):
+    """The owner's switch for this rule: "on", "off", or "" to report. Saved, then read back."""
+    import preferences
+    value = (value or '').strip().lower()
+    if value not in ('', 'on', 'off'):
+        return f'NOT DONE: the empty-room rule takes "on" or "off", not "{value}".'
+    if value:
+        preferences.update(room_power=value == 'on')
+    on = preferences.read().get('room_power') is not False
+    if value and on != (value == 'on'):
+        return f"NOT CONFIRMED: asked for {value}, but the saved setting reads {'on' if on else 'off'}."
+    head = "Confirmed: " if value else ""
+    if not on:
+        return head + "the empty-room rule is off. The PC no longer sleeps because the room is empty."
+    running = "" if _follower[0] else (" It is not running yet: Home Assistant isn't set up, or Jarvis needs a "
+                                       "restart to start it.")
+    return (head + "the empty-room rule is on. The PC sleeps and the projector goes dark after 90 minutes with "
+            "nobody in the bedroom; walking in wakes both. It stays awake while your phone is away from home, "
+            "within 90 minutes of you using a Claude session, during a Chrome Remote Desktop connection, and "
+            "while Jarvis's work runs." + running)
 
 
 def _dark():
@@ -317,8 +409,8 @@ def describe():
 
 
 def start():
-    """Follow the room. False when Home Assistant isn't configured or the owner switched the rule off
-    (preferences: room_power false)."""
+    """Follow the room. False when Home Assistant isn't configured. Runs while the rule is switched off too
+    (preferences: room_power false), resting, so switching it on needs no restart."""
     import activity
     import home_assistant
     import night_mode
@@ -328,13 +420,12 @@ def start():
         home_assistant._config()
     except home_assistant.HomeError:
         return False
-    if preferences.read().get('room_power') is False:
-        return False
     follower = Follower(
         read_state=lambda entity: home_assistant._api('GET', f'/api/states/{entity}'), idle=activity._idle_seconds,
         anyone=room_camera.anyone, working=_busy, night=night_mode.is_on, sleep=lambda: __import__('tools')._suspend(),
         dark=_dark, light=_light, arm=_arm, screens=_screens, awake=_keep_awake, kick=_kick,
-        say=lambda line: print(line, flush=True), load=_read, save=_write)
+        say=lambda line: print(line, flush=True), load=_read, save=_write,
+        enabled=lambda: preferences.read().get('room_power') is not False)
     _follower[0] = follower
 
     def loop():

@@ -287,5 +287,81 @@ class TextWake(unittest.TestCase):
         self.assertFalse(telegram_bridge.Bridge().kick())
 
 
+class RemoteUse(unittest.TestCase):
+    """2026-12-09: the rule slept the PC twice while the owner was at work using it remotely."""
+
+    def sessions(self, folder, *files):
+        import os
+        from pathlib import Path
+        for name, entrypoint, minutes_ago in files:
+            path = Path(folder) / "C--project" / f"{name}.jsonl"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text('{"type":"user","entrypoint":"%s"}\n' % entrypoint, encoding="utf-8")
+            os.utime(path, (T0 - minutes_ago * 60, T0 - minutes_ago * 60))
+        return Path(folder)
+
+    def test_a_claude_session_used_lately_holds_the_pc_awake(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            projects = self.sessions(folder, ("mine", "claude-desktop", 10), ("his", "sdk-py", 1))
+            said = rp._remote(lambda entity: {"state": "home"}, projects, [], now=T0)
+        self.assertEqual(said, ["a Claude session used in the last hour and a half"])
+
+    def test_jarvis_own_brain_and_old_sessions_do_not(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            projects = self.sessions(folder, ("old", "cli", 95), ("his", "sdk-py", 1))
+            self.assertEqual(rp._remote(lambda entity: {"state": "home"}, projects, [], now=T0), [])
+
+    def test_the_phone_away_from_home_holds_it_awake(self):
+        from pathlib import Path
+        nowhere = Path("does-not-exist")
+        self.assertEqual(rp._remote(lambda entity: {"state": "not_home"}, nowhere, [], now=T0),
+                         ["your phone is away from home"])
+        for state in ("home", "unknown", "unavailable"):
+            self.assertEqual(rp._remote(lambda entity, s=state: {"state": s}, nowhere, [], now=T0), [])
+
+        def down(entity):
+            raise OSError("Home Assistant down")
+        self.assertEqual(rp._remote(down, nowhere, [], now=T0), [])
+
+    def test_a_remote_desktop_connection_holds_it_awake(self):
+        from pathlib import Path
+        said = rp._remote(lambda entity: {"state": "home"}, Path("does-not-exist"),
+                          ["chrome.exe", "remoting_desktop.exe"], now=T0)
+        self.assertEqual(said, ["a Chrome Remote Desktop connection"])
+
+
+class Switch(unittest.TestCase):
+    def test_off_rests_the_rule_and_on_starts_a_fresh_ninety_minutes(self):
+        room = Room()
+        on = [False]
+        room.follower.enabled = lambda: on[0]
+        room.run(200 * 60)
+        self.assertEqual(room.did, [])
+        self.assertIn("switched off", room.follower.describe())
+        on[0] = True
+        room.run(89 * 60)
+        self.assertEqual(room.did, [])
+        room.run(2 * 60)
+        self.assertIn("sleep", room.did)
+
+    def test_the_switch_saves_and_reads_back(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import preferences
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(preferences, "PATH", Path(folder) / "preferences.json"):
+                said = rp.switch("off")
+                self.assertIs(preferences.read()["room_power"], False)
+                self.assertTrue(said.startswith("Confirmed"), said)
+                self.assertIn("off", said)
+                said = rp.switch("on")
+                self.assertIs(preferences.read()["room_power"], True)
+                self.assertTrue(said.startswith("Confirmed"), said)
+                self.assertIn("NOT DONE", rp.switch("maybe"))
+
+
 if __name__ == "__main__":
     unittest.main()

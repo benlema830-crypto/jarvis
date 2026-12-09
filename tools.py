@@ -786,6 +786,22 @@ def set_volume(percent: int, device: str = "") -> str:
 # ---------- Power ----------
 
 @beta_tool(eager_input_streaming=True)
+def empty_room_rule(on: str = "") -> str:
+    """The empty-room rule: after 90 minutes with nobody in the bedroom the PC sleeps and the projector goes dark,
+    and walking in wakes both. It already keeps the PC awake while the owner's phone is away from home, within 90
+    minutes of them using a Claude session, during a Chrome Remote Desktop connection, and while your work runs.
+    Switch it on or off when they ask ("stop putting my PC to sleep", "turn room power back on"); takes effect in
+    seconds, no restart. With no argument it reports whether it is on and when the PC would sleep.
+
+    Args:
+        on: "on" or "off". Empty only reports.
+    """
+    import room_power
+    said = room_power.switch(on)
+    return said if on else said + " " + room_power.describe()
+
+
+@beta_tool(eager_input_streaming=True)
 def sleep_computer(delay_seconds: int = 10) -> str:
     """Put this PC to sleep (not shut down or restart). It waits a few seconds first so your
     reply still reaches the user, including on the phone, which can wake the PC again.
@@ -2521,7 +2537,7 @@ def response_style(settings: str = '{}') -> str:
 
 
 TOOLS = [open_website, show_search_results, home_control, home_status, screen_sync, pc_lights, night_mode, night_work_mode, movie_night, wall, projector, show_on_wall, open_app, list_apps, find_files, open_path, read_clipboard,
-         look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, press_button, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
+         look_at_screen, look_at_room, look_through_glasses, room_inventory, room_camera_control, point_at_screen, explain_on_screen, clear_on_screen, cursor_companion, media_control, set_volume, press_button, empty_room_rule, sleep_computer, self_check, restart_jarvis, system_status, get_schedule, meeting_prep, add_calendar_event, get_weather,
          paper_trading, recent_activity, remember, recall_memory, search_history, held_updates, correct_memory, update_memory, forget,
          performance_report, set_reminder, list_reminders, cancel_reminder, set_alarm,
          switch_voice, audio_output, do_on_computer, agent_status, stop_agent, terminal_task,
