@@ -150,6 +150,67 @@ def _backlights(on):
         return f"Monitor backlights: NOT DONE ({error})."
 
 
+# Both bedtime modes (night mode, night work mode) give the strips behind the monitors a dim red candle flicker,
+# asked for 2026-12-09: "red, 5% brightness, WLED Candle effect" instead of off or plain dim red, with screen sync
+# kept stopped so it can't paint over it, and WLED's live override released so the effect shows.
+STRIPS = ("light.monitor_1_oled", "light.monitor_2")
+CANDLE = {"rgb_color": [255, 0, 0], "brightness_pct": 5, "effect": "Candle"}
+CANDLE_BRIGHTNESS = range(11, 16)   # 5% of 255 is 12.75; Home Assistant and WLED round it to 13
+
+
+def _candle_reads(entity):
+    import home_assistant
+    found = home_assistant._api("GET", f"/api/states/{entity}")
+    a = found.get("attributes") or {}
+    return (found.get("state") == "on" and a.get("effect") == "Candle"
+            and list(a.get("rgb_color") or []) == CANDLE["rgb_color"] and a.get("brightness") in CANDLE_BRIGHTNESS)
+
+
+def desk_candle(seconds=8):
+    """Screen sync stopped, live override released, both strips red at 5% on the Candle effect, read back."""
+    import home_assistant
+    import screen_sync
+    lines = []
+    if screen_sync.running():
+        try:
+            lines.append(screen_sync.control("off"))
+        except Exception as error:
+            lines.append(f"Screen sync: NOT stopped ({error}).")
+    for entity in STRIPS:
+        select = "select." + entity.split(".", 1)[1] + "_live_override"
+        try:
+            home_assistant._api("POST", "/api/services/select/select_option", {"entity_id": select, "option": "0"})
+        except Exception:
+            pass        # read back below: a strip still on the screen's colours won't read Candle
+    try:
+        home_assistant._api("POST", "/api/services/light/turn_on", {"entity_id": list(STRIPS), **CANDLE})
+    except Exception as error:
+        return " ".join([*lines, f"Monitor backlights: NOT DONE, the red candle was refused ({error})."])
+    deadline = time.monotonic() + seconds
+    while True:
+        wrong = [e for e in STRIPS if not _safe(_candle_reads, e)]
+        if not wrong or time.monotonic() >= deadline:
+            break
+        time.sleep(.5)
+    lines.append("Monitor backlights: Confirmed red at 5% on the Candle effect." if not wrong else
+                 f"Monitor backlights: NOT CONFIRMED, {', '.join(wrong)} did not read red 5% Candle.")
+    return " ".join(line for line in lines if line)
+
+
+def keep_candle():
+    """While a bedtime mode is on: if screen sync came back (a wake, a HyperHDR restart), stop it and light the
+    candle again. "" when nothing needed doing."""
+    import screen_sync
+    return desk_candle() if screen_sync.running() else ""
+
+
+def _safe(look, *args):
+    try:
+        return look(*args)
+    except Exception:
+        return False
+
+
 def _screens_power(state):
     ctypes.windll.user32.PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, state)
 

@@ -61,14 +61,18 @@ hold stops counting the moment the thing is found lit.
 ### Strips, screen sync, PC lights
 
 - `cinema._strips`: follow the film, dim amber, or off; puts back what it found.
-- `night_mode`: PC lights red before sleep, flow and screen sync back on after a wake. It switches screen sync
-  on whether or not it was on before, and whether or not a film is running.
-- HA `bedroom_night_mode`: strips dim red while `input_boolean.pc_asleep` is on.
+- `night_mode`: screen sync stopped as night mode goes on and kept stopped while it lasts (relights the candle
+  through `pc_lights.desk_candle` if HyperHDR came back); PC lights red before sleep, flow back after a wake;
+  screen sync back when night mode ends (a wake after night mode already ended switches it on whether or not it
+  was on before, and whether or not a film is running).
+- HA `bedroom_night_mode`: strips red at 5% on WLED's Candle effect (live override released) from the moment
+  night mode goes on until it ends (since 2026-12-09); put back from a scene when it ends.
 - `wall._capture`: pauses screen sync's capture while a protected film plays.
 - `jarvis.py` strips_fit: re-aims the strips when the projector comes or goes.
 - `lights_out`: backlights, RGB and both screens off.
-- `night_work`: screen sync stopped, strips, RGB and both screens off while its switch is on; what it found (the
-  colour flow, screen sync or the strips' own colour) is put back when it ends, and the screens are woken. It
+- `night_work`: screen sync stopped (and kept stopped), strips on the red 5% Candle (`pc_lights.desk_candle`), RGB
+  and both screens off while its switch is on; what it found (the colour flow, screen sync, or the strips' own
+  colour and effect, or off) is put back when it ends, and the screens are woken. It
   does not know about a film: asked for during movie night, it darkens the strips the film was using.
 
 ### PC sleep and wake

@@ -9,8 +9,9 @@ This one switches off what glows and leaves the PC working:
     part (input_boolean.night_work_mode and automation bedroom_night_work_mode, built by
     scripts/bedroom_night_work_mode.py), so the switch also works from the phone;
   - the projector's picture and laser go off (room.py, holder "work"; not standby, which can't be undone from here);
-  - the strips behind the monitors go off, with screen sync stopped first, as movie night does for dark strips:
-    a strip that is still being sent the screen's colours can't be trusted to stay off (not measured here);
+  - the strips behind the monitors glow red at 5% on WLED's Candle effect (asked for 2026-12-09, in place of
+    off), with screen sync stopped first and kept stopped while the mode is on (each look restarts the candle if
+    it came back), and WLED's live override released so the effect shows (pc_lights.desk_candle);
   - the keyboard, case and graphics card lights go off and both monitors are powered down (pc_lights);
   - Windows is told the system is needed, and the empty-room rule is told the PC is held awake (room.py, "pc"),
     so nothing puts it to sleep by itself.
@@ -58,9 +59,9 @@ OWN_REPLY = 2 * 60                  # a log written this soon after the mode wen
 AGENT_LOGS = (Path.home() / ".claude" / "projects", Path.home() / ".codex" / "sessions")
 PATH = Path(__file__).resolve().parent / "data" / "night-work.json"
 
-RULE = ("Night work mode turns off the room lights (presence won't switch them back on), the projector, the strips "
-        "behind the monitors, the keyboard and PC lights and both monitors, and keeps the PC awake so running work "
-        "carries on. Half an hour after the last work is done, night mode takes over and the PC goes to sleep; "
+RULE = ("Night work mode turns off the room lights (presence won't switch them back on), the projector, the keyboard "
+        "and PC lights and both monitors, puts the strips behind the monitors on a dim red candle flicker (screen sync "
+        "stays stopped), and keeps the PC awake so running work carries on. Half an hour after the last work is done, night mode takes over and the PC goes to sleep; "
         "if no work is ever seen, the PC stays awake. It ends when asked, five minutes before the morning alarm, "
         "at 9:30 AM at the latest, or when the PC has slept; the desk and the projector then go back to how they were.")
 
@@ -103,7 +104,7 @@ def _light(entity):
         return None
     attributes = found.get("attributes") or {}
     return {"on": found.get("state") == "on", "brightness": attributes.get("brightness"),
-            "rgb": attributes.get("rgb_color")}
+            "rgb": attributes.get("rgb_color"), "effect": attributes.get("effect")}
 
 
 def _read_back(entities, on, seconds=6):
@@ -204,7 +205,7 @@ def _desk_off():
     import pc_lights
     import screen_sync
     return [_part("Screen sync", lambda: screen_sync.control("off") if screen_sync.running() else ""),
-            _part("Monitor backlights", lambda: pc_lights._backlights(False)),
+            _part("Monitor backlights", pc_lights.desk_candle),
             _part("Keyboard and PC lights", pc_lights._rgb_off),
             _part("Screens", lambda: pc_lights._screens(False))]
 
@@ -215,9 +216,21 @@ def _strips_on(strips):
         body["brightness"] = strips["brightness"]
     if strips.get("rgb"):
         body["rgb_color"] = strips["rgb"]
+    body["effect"] = strips.get("effect") or "Solid"     # off the candle
     _home("POST", "/api/services/light/turn_on", body)
     return ("Monitor backlights: NOT CONFIRMED, they were asked to come back on and don't read on."
             if _read_back((DESK,), True) else "Monitor backlights: Confirmed on, as they were.")
+
+
+def _strips_off():
+    _home("POST", "/api/services/light/turn_off", {"entity_id": DESK})
+    return ("Monitor backlights: NOT CONFIRMED, they were off before and don't read off again."
+            if _read_back((DESK,), False) else "Monitor backlights: Confirmed off again, as they were before.")
+
+
+def _keep_candle():
+    import pc_lights
+    return _part("Monitor backlights", pc_lights.keep_candle)
 
 
 def _desk_back(found):
@@ -234,7 +247,7 @@ def _desk_back(found):
     elif strips.get("on"):
         lines.append(_part("Monitor backlights", lambda: _strips_on(strips)))
     else:
-        lines.append("The monitor backlights were off before, so they stay off.")
+        lines.append(_part("Monitor backlights", _strips_off))
     lines.append(_part("Screens", lambda: pc_lights._screens(True)))
     return lines
 
@@ -457,6 +470,9 @@ class Watch:
             if not applied:
                 self.say(f"(Night work mode: on: {' '.join(_apply())})")
                 return "on"
+            relit = _keep_candle()
+            if relit:
+                self.say(f"(Night work mode: screen sync had come back: {relit})")
             return self._hand_over(now)
 
     def _hand_over(self, now):

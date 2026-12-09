@@ -18,8 +18,13 @@ ASLEEP = 'input_boolean.pc_asleep'
 ROOM_LIGHTS = ['light.ceiling_light', 'light.bedroom_lamp']
 STRIPS = ['light.monitor_1_oled', 'light.monitor_2']
 BEFORE = 'scene.night_mode_backlights_before'
-RED = {'action': 'light.turn_on', 'target': {'entity_id': STRIPS},
-       'data': {'rgb_color': [255, 0, 0], 'brightness_pct': 8}, 'continue_on_error': True}
+# 2026-12-09, asked for: red, 5%, WLED's Candle effect whenever night mode is on (was plain red at 8% while the
+# PC slept). WLED's live override is released first, or a strip set from the phone app ignores the effect.
+OVERRIDES = ['select.monitor_1_oled_live_override', 'select.monitor_2_live_override']
+RED = [{'action': 'select.select_option', 'target': {'entity_id': OVERRIDES}, 'data': {'option': '0'},
+        'continue_on_error': True},
+       {'action': 'light.turn_on', 'target': {'entity_id': STRIPS},
+        'data': {'rgb_color': [255, 0, 0], 'brightness_pct': 5, 'effect': 'Candle'}, 'continue_on_error': True}]
 SAVED = "{{ states.scene | selectattr('entity_id', 'eq', '" + BEFORE + "') | list | count > 0 }}"
 
 
@@ -33,11 +38,10 @@ def _redden():
     return [
         {'if': [{'condition': 'template', 'value_template': '{{ not (' + SAVED[3:-3] + ') }}'}],
          'then': [{'action': 'scene.create', 'data': {'scene_id': BEFORE.split('.')[1], 'snapshot_entities': STRIPS}}]},
-        RED,
-        {'delay': {'seconds': 15}},    # HyperHDR's own sleep handling may switch the strips off just after
-        {'condition': 'state', 'entity_id': ASLEEP, 'state': 'on'},
+        *RED,
+        {'delay': {'seconds': 15}},    # HyperHDR's own sleep handling (or Jarvis stopping it) may change them after
         {'condition': 'state', 'entity_id': NIGHT, 'state': 'on'},
-        RED,
+        *RED,
     ]
 
 
@@ -45,10 +49,10 @@ AUTOMATION = {
     'id': 'bedroom_night_mode',
     'alias': 'Bedroom - Night Mode',
     'description': "Night mode on: ceiling lights and lamp off (presence leaves them off while it lasts), and "
-                   "Jarvis, who watches the switch, puts the PC to sleep. While the "
-                   "PC sleeps (input_boolean.pc_asleep, set by Jarvis as Windows goes to sleep) the monitor strips "
-                   "go dim red; their earlier look is kept in a scene and put back when the PC wakes or night mode "
-                   "ends. 9:30 ends night mode if nothing ended it earlier. Jarvis's night_mode.py does the PC's "
+                   "Jarvis, who watches the switch, puts the PC to sleep. While night mode is on the "
+                   "monitor strips glow red at 5% on WLED's Candle effect (set as it goes on, again as the PC sleeps, "
+                   "input_boolean.pc_asleep; Jarvis keeps screen sync stopped); their earlier look is kept in a "
+                   "scene and put back when night mode ends. 9:30 ends night mode if nothing ended it earlier. Jarvis's night_mode.py does the PC's "
                    "own lights; built by scripts/bedroom_night_mode.py.",
     'triggers': [
         {'trigger': 'state', 'entity_id': NIGHT, 'from': 'off', 'to': 'on', 'id': 'start'},
@@ -62,11 +66,14 @@ AUTOMATION = {
         {'conditions': [{'condition': 'trigger', 'id': 'start'}],
          'sequence': [
              {'action': 'light.turn_off', 'target': {'entity_id': ROOM_LIGHTS}, 'continue_on_error': True},
-             {'if': [{'condition': 'state', 'entity_id': ASLEEP, 'state': 'on'}], 'then': _redden()}]},
+             *_redden()]},
         {'conditions': [{'condition': 'trigger', 'id': 'asleep'},
                         {'condition': 'state', 'entity_id': NIGHT, 'state': 'on'}],
          'sequence': _redden()},
-        {'conditions': [{'condition': 'trigger', 'id': ['awake', 'end']}],
+        {'conditions': [{'condition': 'trigger', 'id': 'end'}],
+         'sequence': [_restore()]},
+        {'conditions': [{'condition': 'trigger', 'id': 'awake'},       # a wake after night mode ended (9:30)
+                        {'condition': 'state', 'entity_id': NIGHT, 'state': 'off'}],
          'sequence': [_restore()]},
         {'conditions': [{'condition': 'trigger', 'id': 'morning'},
                         {'condition': 'state', 'entity_id': NIGHT, 'state': 'on'}],
@@ -81,7 +88,7 @@ SCRIPT = {
     'icon': 'mdi:weather-night',
     'mode': 'single',
     'description': "Turn on bedroom Night Mode: room lights off, the PC goes to sleep (Jarvis does that within "
-                   "about 20 seconds), desk lights dim red while it sleeps, night display on the laptop. Ends when "
+                   "about 20 seconds), monitor strips on a dim red candle flicker, night display on the laptop. Ends when "
                    "the PC wakes in the morning or at 9:30.",
     'sequence': [{'action': 'input_boolean.turn_on', 'target': {'entity_id': NIGHT}}],
 }

@@ -6,11 +6,32 @@ import night_dash
 import night_mode
 
 
+SYNC = {"running": False, "did": []}
+MEMORY = {}
+
+
 def setUpModule():
-    """The real projector is never switched from here: each test that cares gives its own stand-in."""
-    patch = mock.patch.object(night_mode, "_projector", lambda lit: "")
-    patch.start()
-    unittest.addModuleCleanup(patch.stop)
+    """The real projector, screen sync, strips and data/ are never touched from here: stand-ins throughout."""
+    import pc_lights
+    import screen_sync
+
+    def control(action):
+        SYNC["did"].append(action)
+        SYNC["running"] = action == "on"
+        return f"sync {action}"
+
+    def candle():
+        SYNC["did"].append("candle")
+        SYNC["running"] = False
+        return "candle"
+    for owner, name, value in ((night_mode, "_projector", lambda lit: ""),
+                               (screen_sync, "running", lambda: SYNC["running"]),
+                               (screen_sync, "control", control), (pc_lights, "desk_candle", candle),
+                               (night_mode, "_read", lambda: dict(MEMORY)),
+                               (night_mode, "_write", lambda **c: MEMORY.update(c))):
+        patch = mock.patch.object(owner, name, value)
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 REAL_PROJECTOR = night_mode._projector
@@ -206,7 +227,73 @@ class OneSleepPerSwitch(unittest.TestCase):
         night_mode._sleep_asked[0] = 0
 
 
+class ScreenSyncStaysStoppedAllNight(unittest.TestCase):
+    """2026-12-09: the strips keep WLED's red candle while night mode is on, so screen sync must stay stopped."""
+
+    def setUp(self):
+        MEMORY.clear()
+        SYNC.update(running=True, did=[])
+
+    def look(self, last, now):
+        with mock.patch.object(night_mode, 'is_on', return_value=now), \
+                mock.patch.object(night_mode, 'sleep_pc', side_effect=lambda: night_mode._sync_off()):
+            return night_mode._watch(last)
+
+    def test_stopped_as_it_goes_on_kept_stopped_and_back_when_it_ends(self):
+        self.look(False, True)
+        self.assertEqual(SYNC["did"], ["off"])
+        SYNC["running"] = True                  # HyperHDR came back after a wake in the night
+        self.look(True, True)
+        self.assertEqual(SYNC["did"], ["off", "candle"])
+        self.look(True, True)                   # nothing came back: nothing done
+        self.assertEqual(SYNC["did"], ["off", "candle"])
+        self.look(True, False)
+        self.assertEqual(SYNC["did"], ["off", "candle", "on"])
+        self.look(False, False)                 # once, not at every look
+        self.assertEqual(SYNC["did"], ["off", "candle", "on"])
+
+    def test_not_running_before_it_is_not_started_after(self):
+        SYNC["running"] = False
+        self.look(False, True)
+        self.look(True, False)
+        self.assertEqual(SYNC["did"], [])
+
+    def test_a_wake_in_the_night_leaves_it_stopped_and_the_morning_brings_it_back(self):
+        import pc_lights
+        with mock.patch.object(pc_lights, '_rgb_on', return_value='rgb on'), \
+                mock.patch.object(night_mode, '_state', return_value='off'), \
+                mock.patch.object(night_mode, '_switch'), \
+                mock.patch.object(night_mode, 'is_on', return_value=True):
+            MEMORY.update(red=True)
+            SYNC["running"] = False
+            night_mode.after_wake(datetime.datetime(2026, 12, 4, 2, 0))
+            self.assertEqual(SYNC["did"], [])
+            MEMORY.update(red=True)
+            night_mode.after_wake(datetime.datetime(2026, 12, 4, 5, 55))
+        self.assertEqual(SYNC["did"], ["on"])
+
+
 class HomeAssistantPlan(unittest.TestCase):
+    def _plan(self):
+        import importlib.util
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location('b', Path(__file__).resolve().parents[1] / 'scripts' / 'bedroom_night_mode.py')
+        b = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(b)
+        return b
+
+    def test_the_strips_get_a_red_candle_at_5_percent_from_the_moment_it_goes_on(self):
+        b = self._plan()
+        branches = {str(c['conditions'][0]['id']): c['sequence'] for c in b.AUTOMATION['actions'][0]['choose']}
+        for trigger in ('start', 'asleep'):
+            lit = [a for a in branches[trigger] if a.get('action') == 'light.turn_on']
+            self.assertTrue(lit, trigger)
+            self.assertEqual(lit[0]['data'], {'rgb_color': [255, 0, 0], 'brightness_pct': 5, 'effect': 'Candle'})
+            self.assertTrue(any(a.get('action') == 'select.select_option' and a['data'] == {'option': '0'}
+                                for a in branches[trigger]))
+        awake = [c for c in b.AUTOMATION['actions'][0]['choose'] if c['conditions'][0]['id'] == 'awake'][0]
+        self.assertIn({'condition': 'state', 'entity_id': b.NIGHT, 'state': 'off'}, awake['conditions'])
+
     def test_presence_guard_added_once(self):
         import importlib.util
         from pathlib import Path

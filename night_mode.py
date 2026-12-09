@@ -12,6 +12,9 @@ everything that has to happen while the PC is asleep (automation bedroom_night_m
     and again 15 seconds later in case HyperHDR's own sleep handling switched them off in between. What they
     showed before is kept and put back when the PC wakes or night mode ends.
   - 9:30 AM: night mode ends if nothing ended it earlier.
+  - since 2026-12-09 (asked for: "red, 5% brightness, WLED Candle effect" whenever night mode turns on): the strips
+    go red at 5% on WLED's Candle effect as soon as night mode goes on, again as the PC sleeps, and stay so through
+    a wake in the night; they are put back when night mode ends.
 
 This side, in Jarvis:
   - night mode switched on (by voice, or in Home Assistant, which Jarvis looks at every few seconds): the PC goes
@@ -19,7 +22,10 @@ This side, in Jarvis:
   - sleep: Windows tells Jarvis the PC is about to sleep (any sleep: sleep_computer, the Start menu, the idle
     timer). If night mode is on, the keyboard, case and graphics card go red through OpenRGB and pc_asleep is set.
     Windows gives about two seconds for this; sleep_computer does it before asking for sleep, with time to spare.
-  - wake: pc_asleep is cleared, the colour flow and screen sync come back, and from 5 AM on night mode ends (the
+  - screen sync is stopped as night mode goes on and kept stopped while it lasts (each look at the switch stops it
+    again and relights the candle if HyperHDR came back, as it does after a wake); it comes back when night mode
+    ends.
+  - wake: pc_asleep is cleared, the colour flow comes back, and from 5 AM on night mode ends (the
     morning alarm wakes the PC five minutes early, so it ends before the alarm and the alarm runs as before).
   - the projector, when it is on: the night display goes up on it as the PC goes to sleep (_projector). It runs
     on the projector itself, so it lasts the night; the PC's picture comes back when night mode ends.
@@ -225,6 +231,7 @@ def after_wake(now=None):
             _cached.update(on=False, at=time.time())
             lines.append("night mode ended for the morning")
             lines.append(_projector(False))
+            lines.append(_sync_back())
         except Exception as error:
             lines.append(f"night mode NOT ended ({error})")
     lines = [line for line in lines if line]
@@ -237,11 +244,51 @@ def _restore_pc():
     import pc_lights
     import screen_sync
     parts = [pc_lights._rgb_on()]
+    if is_on(fresh=True):           # a wake in the night: the strips keep the candle, screen sync stays stopped
+        _write(sync_stopped=True)
+        return " ".join(parts)
+    _write(sync_stopped=False)
     try:
         parts.append(screen_sync.control("on"))
     except Exception as error:
         parts.append(f"screen sync NOT back on ({error})")
     return " ".join(parts)
+
+
+def _sync_off():
+    """Night mode going on: screen sync stopped so the strips show the candle Home Assistant gives them."""
+    import screen_sync
+    try:
+        if not screen_sync.running():
+            return ""
+        _write(sync_stopped=True)
+        return screen_sync.control("off")
+    except Exception as error:
+        return f"screen sync NOT stopped ({error})"
+
+
+def _keep_candle():
+    """While night mode is on and the PC awake: screen sync that came back is stopped and the candle relit."""
+    import pc_lights
+    try:
+        said = pc_lights.keep_candle()
+    except Exception as error:
+        return f"the candle NOT kept ({error})"
+    if said:
+        _write(sync_stopped=True)
+    return said
+
+
+def _sync_back():
+    """Night mode is over: screen sync back if night mode stopped it. "" when there was nothing to do."""
+    if not _read().get("sync_stopped"):
+        return ""
+    import screen_sync
+    _write(sync_stopped=False)
+    try:
+        return screen_sync.control("on")
+    except Exception as error:
+        return f"screen sync NOT back on ({error})"
 
 
 def _projector(night):
@@ -299,6 +346,8 @@ def sleep_pc(delay=SLEEP_DELAY):
           + (f"; this pauses {'; '.join(working)}" if working else "") + ")", flush=True)
     threading.Thread(target=lambda: (lambda said: said and print(f"(Night mode: {said})", flush=True))(_projector(True)),
                      daemon=True, name="night-projector").start()
+    threading.Thread(target=lambda: (lambda said: said and print(f"(Night mode: {said})", flush=True))(_sync_off()),
+                     daemon=True, name="night-sync").start()
     return working
 
 
@@ -312,8 +361,16 @@ def _watch(last):
         return last
     if on and last is False:
         sleep_pc()
+    elif on and last:
+        said = _keep_candle()
+        if said:
+            print(f"(Night mode: screen sync had come back: {said})", flush=True)
     if not on and _holds_projector():
         said = _projector(False)
+        if said:
+            print(f"(Night mode: off: {said})", flush=True)
+    if not on:
+        said = _sync_back()
         if said:
             print(f"(Night mode: off: {said})", flush=True)
     return on
@@ -337,6 +394,9 @@ def control(action):
         if _read().get("red"):
             lines.append(_restore_pc())
             _write(red=False)
+        synced = _sync_back()
+        if synced:
+            lines.append(synced)
         lit = _projector(False)
         if lit:
             lines.append(lit[0].upper() + lit[1:] + ".")
@@ -355,12 +415,12 @@ def control(action):
     paused = (f" This PAUSES work that is running now: {'; '.join(working)}. It picks up again when the PC wakes. "
               "Tell the user that in a few words." if working else "")
     return (f"Night mode is on. {room} The computer goes to sleep in {SLEEP_DELAY} seconds, and as it does the "
-            "monitor strips and the PC's own lights turn dim red; they go back to normal when it wakes. The projector, "
+            "monitor strips glow red on a dim candle flicker (screen sync stays stopped) and the PC's own lights turn red; they go back to normal when it wakes. The projector, "
             f"if it is on, is being switched to the night display for the night.{paused}")
 
 
 RULE = ("Night mode turns the room lights off, keeps presence from switching them back on, puts the PC to sleep, "
-        "turns the desk lights dim red while it sleeps and puts the night display on the projector if it is on (a "
+        "puts the monitor strips on a dim red candle flicker while it lasts, turns the PC's lights red while it sleeps and puts the night display on the projector if it is on (a "
         "projector already switched dark stays dark). It ends when the "
         "PC wakes in the morning (5 AM on), at 9:30 AM at the latest, or when asked.")
 

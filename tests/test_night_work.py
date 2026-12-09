@@ -67,6 +67,7 @@ class Bedroom(unittest.TestCase):
                 (room, "DEVICES", {"projector": self.projector, "pc": room.PC()}),
                 (pc_lights, "flow_processes", lambda: [object()] if self.flow else []),
                 (pc_lights, "_backlights", self.backlights), (pc_lights, "_rgb_off", self.rgb_off),
+                (pc_lights, "desk_candle", self.candle),
                 (pc_lights, "_rgb_on", self.rgb_on), (pc_lights, "_screens", self.screens),
                 (screen_sync, "running", lambda: self.sync), (screen_sync, "control", self.sync_control)):
             patch = mock.patch.object(owner, name, value)
@@ -102,6 +103,12 @@ class Bedroom(unittest.TestCase):
         self.states[night_work.DESK] = ["on" if on else "off", self.now]
         return "Monitor backlights: Confirmed off."
 
+    def candle(self):
+        self.did.append("candle")
+        self.sync = False
+        self.states[night_work.DESK] = ["on", self.now]
+        return "Monitor backlights: Confirmed red at 5% on the Candle effect."
+
     def rgb_off(self):
         self.did.append("rgb off")
         self.flow = False
@@ -132,6 +139,18 @@ class Bedroom(unittest.TestCase):
         return [self.states[light][0] for light in night_work.ROOM_LIGHTS]
 
 
+class TheCandleStaysAllNight(Bedroom):
+    def test_screen_sync_that_comes_back_is_stopped_and_the_candle_relit(self):
+        night_work.control("on")
+        self.did.clear()
+        self.look()
+        self.assertEqual(self.did, [])                  # nothing came back: nothing done
+        self.sync = True                                # HyperHDR restarted in the night
+        self.look()
+        self.assertEqual(self.did, ["candle"])
+        self.assertTrue(any("screen sync had come back" in line for line in self.said))
+
+
 class AskedByVoice(Bedroom):
     def test_everything_goes_dark_and_the_pc_is_held_awake(self):
         self.work = ["the Builder agent"]
@@ -139,7 +158,7 @@ class AskedByVoice(Bedroom):
         self.assertEqual(self.states[night_work.SWITCH][0], "on")
         self.assertEqual(self.lights(), ["off", "off"])
         self.assertEqual(self.projector.shows, "dark")
-        self.assertEqual(self.did, ["sync off", "strips off", "rgb off", "screens off"])      # sync stopped before the strips
+        self.assertEqual(self.did, ["sync off", "candle", "rgb off", "screens off"])      # sync stopped before the candle
         self.assertEqual(room.holders("pc"), ["night work mode is on"])
         self.assertIn("Confirmed: the ceiling lights and the lamp are off.", said)
         self.assertIn("Confirmed: the projector is dark", said)
@@ -171,12 +190,13 @@ class AskedByVoice(Bedroom):
         said = night_work.control("off")
         self.assertEqual(self.did, ["screens on"])
         self.assertEqual(self.projector.shows, "dark")
-        self.assertIn("were off before, so they stay off", said)
+        self.assertIn("Monitor backlights: Confirmed off again, as they were before.", said)
+        self.assertEqual(self.states[night_work.DESK][0], "off")
 
     def test_strips_on_a_colour_of_their_own_come_back_on_it(self):
         self.sync = False
         night_work.control("on")
-        self.assertEqual(self.states[night_work.DESK][0], "off")
+        self.assertIn("candle", self.did)
         said = night_work.control("off")
         self.assertEqual(self.states[night_work.DESK][0], "on")
         self.assertIn("Monitor backlights: Confirmed on, as they were.", said)
@@ -201,7 +221,7 @@ class AskedByVoice(Bedroom):
         with mock.patch.object(pc_lights, "_rgb_off", side_effect=OSError("OpenRGB is gone")):
             said = night_work.control("on")
         self.assertIn("Keyboard and PC lights: NOT DONE (OpenRGB is gone).", said)
-        self.assertEqual(self.did, ["sync off", "strips off", "screens off"])
+        self.assertEqual(self.did, ["sync off", "candle", "screens off"])
         self.assertEqual(self.projector.shows, "dark")
 
     def test_without_the_watcher_the_pc_staying_awake_is_not_claimed(self):
@@ -222,7 +242,7 @@ class SwitchedOnThePhone(Bedroom):
         self.set(night_work.SWITCH, "on")
         self.assertEqual(self.look(), "on")
         self.assertEqual(self.projector.shows, "dark")
-        self.assertEqual(self.did, ["sync off", "strips off", "rgb off", "screens off"])
+        self.assertEqual(self.did, ["sync off", "candle", "rgb off", "screens off"])
         self.assertIsNone(self.look())                          # done once, not at every look
         self.set(night_work.SWITCH, "off")                      # or Home Assistant at 9:30
         self.assertEqual(self.look(), "off")
