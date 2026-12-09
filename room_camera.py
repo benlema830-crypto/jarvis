@@ -3,8 +3,10 @@ desk wall, read through Home Assistant.
 
 Until 2026-12-05 it lay on its side on the bookcase above the desk, and its pictures were turned a quarter turn.
 The owner moved it to the dresser then; on 2026-12-08 the code caught up. Its picture now comes out upright, and of
-the four presets saved for the old spot only two still show something useful (swept that day, see VIEWS): the
-others point at the ceiling. Upright it cannot tilt below level, so the bed beside it shows only at its pillow end.
+the four presets saved for the old spot only one still showed something useful (swept that day, see VIEWS): the
+others pointed at the ceiling or the wall above the bed. That evening the owner lay in the bed, the camera was
+tilted fully down onto it (pan 4765, tilt 0) and that position was saved over the "Desk" preset with the camera's
+own login: it shows nearly the whole bed and whoever lies in it, past the top of the dresser.
 
 What comes from it:
   - look(): a still for the brain ("is my lamp on?"), handed over the way look_at_screen hands over a screenshot.
@@ -62,12 +64,11 @@ VIEWS = {
                     "bookcase with its shelves on the left, the desk with its monitors, keyboard and mouse, the desk "
                     "chair and whoever sits in it, the window with its blind and the Vikings pennant on the right, "
                     "and in the bottom right corner the pillow end of the bed"),
-    'bed': ("Desk", "the projector on the ceiling top left, the window with its blind, the framed picture of stones "
-                    "on the wall, a shelf and the lamp very close on the right, and along the bottom the pillows "
-                    "at the head of the bed; the rest of the bed is below the camera, out of view"),
+    'bed': ("Desk", "the bottom of the window and the wall behind the bed, then the whole bed seen from beside its "
+                    "head (pillows, covers and whoever lies in it), the lamp's base and a bedpost on the right, and "
+                    "across the bottom the top of the dresser the camera stands on, close up"),
 }
-HIDDEN = ("The bedroom door, the closet, the floor and most of the bed (all but its pillow end) are out of view "
-          "from every aim.")
+HIDDEN = "The bedroom door, the closet and most of the floor are out of view from every aim."
 CLOSER = {'top': (0.0, 0.45), 'middle': (0.275, 0.725), 'bottom': (0.55, 1.0)}   # the part of the picture's height
 MOVE_SECONDS = 4      # the turn itself, then the exposure settling
 RETURN_SECONDS = 90   # by now the camera has gone back to the room aim on its own (its guard return is 60 s)
@@ -88,7 +89,7 @@ HOLD_MAX_SECONDS = 12 * 3600
 OBS = 'obs64.exe'
 OBS_GONE_SECONDS = 120
 
-BED_QUESTION = """The attached picture is from a camera on a dresser beside a bed. Only the head of the bed shows, along the bottom of the picture: the pillows and the top of the covers. Look only at the bed.
+BED_QUESTION = """The attached picture is from a camera on a dresser beside a bed, looking across the bed from beside its head; the top of the dresser is close up along the bottom. Look only at the bed.
 Answer with exactly one word and nothing else:
 EMPTY - nobody is on or in the bed (bedding, pillows and clothes lying on it don't count as a person).
 ASLEEP - a person is lying down in the bed, still, with nothing in their hands.
@@ -96,7 +97,7 @@ AWAKE - a person is on the bed but sitting up, moving, or holding or looking at 
 UNSURE - the bed is out of view, too dark, or too little of it shows to be sure nobody is in it.
 Run no commands and read no files."""
 
-ROOM_QUESTION = """The two attached pictures are from one camera on a dresser beside a bed. The first looks across the room at a desk with monitors, a desk chair, a bookcase and a window; the second at the window wall, with the head of the bed and its pillows along the bottom. Is a person in the room?
+ROOM_QUESTION = """The two attached pictures are from one camera on a dresser beside a bed. The first looks across the room at a desk with monitors, a desk chair, a bookcase and a window; the second across the bed from beside its head. Is a person in the room?
 Answer with exactly one word and nothing else:
 PERSON - a person, or part of one, is visible anywhere: lying in or on the bed (also under the covers, with only a head or a shape showing), sitting in the chair, standing, or on the floor.
 NOBODY - no person is visible anywhere. Bedding, pillows, clothes, a coat over the chair and the people in the pictures on the wall don't count.

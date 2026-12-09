@@ -464,9 +464,9 @@ def look_at_room(view: str = "room", closer: str = ""):
     Args:
         view: Where to aim first. "room" (the default): the desk wall, with the ceiling light, the projector
             and its screen, the bookcase, the desk, the desk chair and whoever sits in it, the window, and the
-            pillow end of the bed in a corner. "bed": the window wall, the framed picture, the lamp and the
-            pillows at the head of the bed. "all": both aims, for finding where something is. The bedroom
-            door, the closet, the floor and most of the bed are out of view from every aim: say so instead of
+            pillow end of the bed in a corner. "bed": the whole bed and whoever lies in it, seen from beside its
+            head, with the top of the dresser close up. "all": both aims, for finding where something is. The
+            bedroom door, the closet and most of the floor are out of view from every aim: say so instead of
             looking. Turning to another aim takes a few seconds; the camera turns back to "room" by itself a
             minute later.
         closer: Empty for the whole picture. "top", "middle" or "bottom" gives that part of the same aim at the

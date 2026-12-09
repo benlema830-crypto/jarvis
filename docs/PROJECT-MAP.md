@@ -601,27 +601,27 @@ entry "E1 Pro"); Jarvis only talks to Home Assistant.
 
 It stands upright on the dresser beside the bed and looks across the room at the desk wall (the owner moved it
 there on 2026-12-05; the code caught up on 2026-12-08). Its picture comes out upright, so `room_camera.upright`
-turns nothing now (`UPRIGHT = 0`). Upright it cannot tilt below level, so the bed beside it shows only at its
-pillow end. From 2026-12-01 to 12-05 it lay on its side on the bookcase above the desk, and the four presets were
+turns nothing now (`UPRIGHT = 0`). From 2026-12-01 to 12-05 it lay on its side on the bookcase above the desk, and the four presets were
 saved for that spot. Swept again on 2026-12-08, from the dresser:
 
 | Preset | Aim (`VIEWS`) | What it sees now |
 | --- | --- | --- |
 | "Bed" | room, the resting aim | the ceiling light and projector, the projector screen, the bookcase, the desk with its monitors, the desk chair, the window, the pillow end of the bed in a corner |
-| "Desk" | bed | the window wall, the framed picture of stones, the lamp close up, the pillows along the bottom |
+| "Desk" (pan 4765, tilt 0) | bed | the whole bed from beside its head, and whoever lies in it; the dresser top close up. Saved over the old "Desk" with the camera's admin login the evening of 2026-12-08, with the owner lying in the bed |
 | "Room", "Closet" | not used | mostly ceiling |
 
-Out of view from every aim: the bedroom door, the closet, the floor and most of the bed. The "Bed" preset is the
+Out of view from every aim: the bedroom door, the closet and most of the floor. The "Bed" preset is the
 camera's guard position (set 2026-12-08; guard return had been off since the move, now on again, 60 s), so it
-turns back there by itself. The presets keep their old names because Home Assistant cannot save presets.
+turns back there by itself. The presets keep their old names so Home Assistant's preset list did not have to change.
 
 - Aims: `look_at_room(view)` takes room or bed (`room_camera.VIEWS`), chooses the preset through
   `select.e1_pro_ptz_preset` and waits 4 s for the turn.
 - If the camera is moved again the presets are wrong. Sweep it by choosing each preset and looking, or with the
   camera's own login (the `reolink-aio` library: `PtzCtrl` Left/Right/Up/Down then Stop, `GetPtzCurPos`,
   `SetPtzPreset`, `SetPtzGuard`) to save new ones. Home Assistant's pan and tilt sensors lag by many seconds.
-- The bed check (`bed_state`, used by the morning alarm and lights_out) sees only the pillows from here, and is
-  told to answer UNSURE when too little of the bed shows. Not yet tried with someone in the bed.
+- The bed check (`bed_state`, used by the morning alarm and lights_out) looks through the bed aim. Tried for real
+  on 2026-12-08: with the owner up beside the bed it said "empty", and `anyone()` (both aims) said "person". Not
+  yet asked while someone lies in it, nor at night in night vision.
 - OBS's "Room camera" scene shows the feed unturned since 2026-12-08 (`scripts/obs_room_camera.py --apply`).
 
 - `look_at_room` (`room_camera.look`): the full-size still `camera.e1_pro_snapshots_clear` (switched on by hand in

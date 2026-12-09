@@ -97,7 +97,7 @@ class LookTest(unittest.TestCase):
             self.assertEqual(api.call_args.args[2], {"entity_id": room_camera.AIM, "option": "Desk"})
             self.assertEqual(wait.call_count, 1)
             self.assertIn("aimed at 'bed'", words)
-            self.assertIn("pillows at the head of the bed", words)
+            self.assertIn("the whole bed seen from beside its head", words)
             self.assertIn("bedroom door", words)             # what no aim can see is always said
             room_camera.look("bed")                          # again straight away: already there, nothing to wait for
             self.assertEqual(wait.call_count, 1)
