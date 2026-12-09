@@ -264,6 +264,11 @@ def serve():
                 from urllib.parse import parse_qs
                 asked = parse_qs(self.path.partition("?")[2])
                 return wall_dash.live(asked.get("screen", [""])[0], asked.get("symbol", [""])[0]), 200
+            if route == "/wall-hold" and post:     # the wall's lock button: {"screen": "sky"} locks it there, {} unlocks
+                import wall
+                screen = str(self.payload(500).get("screen") or "")
+                kept = wall.lock(screen) if screen else wall.rotate()
+                return {"screen": kept["screen"], "hold": kept["hold"], "until": kept["until"]}, 200
             if route == '/response-settings' and (get or post):
                 import response_settings
                 return response_settings.read() if get else response_settings.update(self.payload(2000)),200

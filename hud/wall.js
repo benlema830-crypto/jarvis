@@ -140,11 +140,14 @@ const Wall = (() => {
   async function refresh() {
     let wait = 5000;
     polling = true;
+    const asked = locks;
     try {
       const one = params.get('symbol') ? `&symbol=${encodeURIComponent(params.get('symbol'))}` : '';
       const response = await fetch(`/wall-data?screen=${encodeURIComponent(held.id || '')}${one}`, { cache: 'no-store' });
       if (!response.ok) throw new Error(response.status);
-      data = await response.json(); heardAt = performance.now();
+      const fresh = await response.json(); heardAt = performance.now();
+      if (asked !== locks && data) Object.assign(fresh.want, kept(data.want));   // asked before the lock changed: keep the lock's word
+      data = fresh;
       if (Number.isNaN(pretend)) skew = data.now * 1000 - Date.now();
       if (params.get('symbol')) data.want.symbol = params.get('symbol').toUpperCase();
       if (!data.market || (NEEDS[held.id] && !data[NEEDS[held.id]])) wait = 1200;   // still being fetched for the first time
@@ -249,6 +252,12 @@ const Wall = (() => {
     if (id === held.id && list.length === 1) { held.since = t; held.dur = dur; return; }
     take(id, dur, t);
   }
+  function countdown(dur) {     // the thin bar along the bottom: how long this screen has left; none while it is held
+    const bar = $('turn').firstElementChild;
+    bar.getAnimations().forEach(a => a.cancel());
+    if (Number.isFinite(dur) && !calm) bar.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: dur * 1000, easing: 'linear', fill: 'forwards' });
+    $('turn').hidden = !Number.isFinite(dur);
+  }
   const text = (value, d) => typeof value === 'function' ? value(d) : value || '';
   function take(id, dur, t) {
     const stage = $('screens'), old = held.root, was = screens[held.id];
@@ -259,10 +268,7 @@ const Wall = (() => {
     document.body.dataset.screen = id;
     document.body.classList.toggle('bare', !!(screen && screen.bare));
     document.body.classList.toggle('painted', !!(screen && screen.paint));
-    const bar = $('turn').firstElementChild;
-    bar.getAnimations().forEach(a => a.cancel());
-    if (Number.isFinite(dur) && !calm) bar.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: dur * 1000, easing: 'linear', fill: 'forwards' });
-    $('turn').hidden = !Number.isFinite(dur);
+    countdown(dur);
     if (!screen) return;
     const root = el('section', `screen s-${id}`);
     held.root = root;
@@ -272,6 +278,52 @@ const Wall = (() => {
     requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('on')));
     head();
     if (NEEDS[id]) refreshSoon();
+  }
+
+  /* ---------- A click moves the wall on; the lock keeps it where it is ---------- */
+  // Asked for 2026-12-08: "when i click on the different slides they go to the next one and also add a way for me to
+  // lock it on there". The lock is Jarvis's own hold (POST /wall-hold, wall.lock), so it outlasts a reload and he
+  // knows the wall is held. A click on a locked wall only nudges the padlock; a hold Jarvis put up for a while
+  // (a stock, an answer) is let go by a click. The wake-up light, a dark wall and ?screen= are never clicked away.
+  const NO_LOCK = new Set(['dark', 'wait', 'sunrise', 'film']);   // a film ends by being stopped, not unlocked
+  const kept = want => ({ hold: want.hold, until: want.until, screen: want.screen });
+  const lockedHere = () => !!(data && data.want.hold && !data.want.until);
+  let asking = false, locks = 0;
+  function lockView() {
+    const button = $('lock'), on = lockedHere();
+    button.hidden = !data || !held.id || NO_LOCK.has(held.id) || !!params.get('screen');
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-pressed', String(on));
+    $('lock-words').textContent = on ? 'Locked · click to unlock' : 'Lock here';
+  }
+  function nudge() { const button = $('lock'); button.classList.remove('nudge'); void button.offsetWidth; button.classList.add('nudge'); }
+  async function hold(screen) {     // lock the wall on `screen`, or let it go with '': true once Jarvis has it
+    asking = true;
+    try {
+      const response = await fetch('/wall-hold', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(screen ? { screen } : {}) });
+      if (!response.ok) return false;
+      Object.assign(data.want, kept(await response.json())); locks++;
+      return true;
+    } catch (error) { return false; } finally { asking = false; }
+  }
+  async function next() {
+    if (!data || asking || params.get('screen') || data.want.dark) return;
+    if (lockedHere()) return nudge();
+    if (!data.want.hold && sunriseDue(nowMs())) return;
+    if (data.want.hold && !(await hold(''))) return;
+    held.dur = 0; direct();
+  }
+  async function toggleLock(event) {
+    event.stopPropagation();
+    if (!data || asking) return;
+    if (lockedHere()) {
+      if (!(await hold(''))) return nudge();
+      held.since = performance.now() / 1000; held.dur = 60; countdown(60);   // unlocked: one more minute here, then on
+    } else {
+      if (!(await hold(held.id))) return nudge();
+      held.dur = Infinity; countdown(Infinity);
+    }
+    lockView();
   }
 
   /* ---------- The top band ---------- */
@@ -292,6 +344,7 @@ const Wall = (() => {
     $('clock').textContent = fmt.clock(ms);
     $('date').textContent = fmt.day(ms);
     if (!data) return;
+    lockView();
     const w = data.weather;
     $('weather').textContent = w ? `${w.temp}° ${w.words}` : '';
     $('title').textContent = screen ? text(screen.title, data) : '';
@@ -344,6 +397,8 @@ const Wall = (() => {
     screens.wait = { bare: true, ready: () => true, mount(root) { root.append(el('p', 'waiting', 'Getting the wall ready…')); } };
     addEventListener('resize', resize); resize();
     addEventListener('pointermove', () => { document.body.classList.add('pointing'); clearTimeout(pointing); pointing = setTimeout(() => document.body.classList.remove('pointing'), 3000); });
+    $('stage').addEventListener('click', next);
+    $('lock').addEventListener('click', toggleLock);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = performance.now(); stayAwake(); } });
     refresh(); liveRefresh(); stayAwake(); checkVersion(); setInterval(checkVersion, 120000);
     requestAnimationFrame(frame);

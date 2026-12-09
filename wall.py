@@ -175,6 +175,18 @@ def show(screen, symbol="", minutes=0, now=None):
     return data
 
 
+def lock(screen, now=None):
+    """Lock the wall on the screen it is showing, from the page's lock button (asked for 2026-12-08: "a way for me
+    to lock it on there"). Unlike show, a lock never runs out, not even on the ticker; rotate (the button again)
+    unlocks it. Jarvis's own tools read it as an ordinary hold."""
+    now = now or time.time()
+    data = show(screen, now=now)
+    if data["until"] is not None:
+        data["until"] = None
+        _write(data)
+    return data
+
+
 def rotate(now=None):
     """Back to taking turns."""
     data = state(now)

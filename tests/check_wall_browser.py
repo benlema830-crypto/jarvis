@@ -170,7 +170,7 @@ def wall_data(state):
     out = {key: night[key] for key in ("now", "utc_offset", "place", "weather", "launch", "iss", "room", "wake")}
     out["launch"]["id"] = "check"
     live = wall_live(state, trade=False)
-    out.update(want={"screen": "market", "hold": False, "until": None, "symbol": "NVDA", "answer": ANSWER, "dark": state["dark"], "at": 0},
+    out.update(want={**state["held"], "symbol": "NVDA", "answer": ANSWER, "dark": state["dark"], "at": 0},
                market=live["market"], ticker=live["ticker"], live=live["live"], lab=lab(), agents=agents(now), planes=planes(),
                earnings={"at": now, "items": [{"s": "AVGO", "date": "2026-12-09", "when": "after the close", "name": "Broadcom Inc."},
                                               {"s": "COST", "date": "2026-12-10", "when": "after the close", "name": "Costco Wholesale Corporation"},
@@ -223,6 +223,18 @@ def serve(state):
             self.end_headers()
             self.wfile.write(body)
 
+        def do_POST(self):      # the lock button (wall.lock / wall.rotate): kept in state, as data/wall.json keeps it
+            if self.path != "/wall-hold":
+                return self.send_error(404)
+            screen = json.loads(self.rfile.read(int(self.headers["Content-Length"]))).get("screen")
+            state["held"] = {"screen": screen or state["held"]["screen"], "hold": bool(screen), "until": None}
+            body = json.dumps(state["held"]).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -256,7 +268,8 @@ def main():
     args = parser.parse_args()
     from playwright.sync_api import sync_playwright
     width, height = map(int, args.size.split("x"))
-    state = {"now": datetime.datetime.fromisoformat(args.at).timestamp(), "phase": args.phase, "occupied": True, "dark": False}
+    state = {"now": datetime.datetime.fromisoformat(args.at).timestamp(), "phase": args.phase, "occupied": True, "dark": False,
+             "held": {"screen": "market", "hold": False, "until": None}}
     server = serve(state)
     base = f"http://127.0.0.1:{server.server_address[1]}"
     problems = []
@@ -300,6 +313,35 @@ def main():
             first = page.evaluate("Wall.held.id")
             if first not in ("brief", "market"):
                 problems.append(f"before the bell the wall opened on {first}")
+            # A click moves it on; the lock holds it there through clicks and polls; unlocked, clicks move it again.
+            page.mouse.move(width / 2, height / 2)
+            page.mouse.click(width / 2, height / 2)
+            page.wait_for_timeout(1200)
+            second = page.evaluate("Wall.held.id")
+            if second == first:
+                problems.append(f"a click left the wall on {first}")
+            page.mouse.move(width / 2 + 5, height / 2)
+            page.locator("#lock").click()
+            page.wait_for_timeout(600)
+            if state["held"] != {"screen": second, "hold": True, "until": None}:
+                problems.append(f"the lock button did not lock {second}: {state['held']}")
+            if args.shots:
+                page.screenshot(path=str(Path(args.shots) / "locked.png"))
+            page.mouse.click(width / 2, height / 2)
+            page.wait_for_timeout(6500)       # past a poll of /wall-data
+            if page.evaluate("Wall.held.id") != second:
+                problems.append(f"locked on {second}, a click moved the wall to {page.evaluate('Wall.held.id')}")
+            if "Locked" not in page.locator("#lock").text_content():
+                problems.append("the lock button does not say it is locked")
+            page.mouse.move(width / 2 + 9, height / 2)
+            page.locator("#lock").click()
+            page.wait_for_timeout(600)
+            if state["held"]["hold"]:
+                problems.append("the lock button did not unlock")
+            page.mouse.click(width / 2, height / 2)
+            page.wait_for_timeout(1200)
+            if page.evaluate("Wall.held.id") == second:
+                problems.append(f"unlocked, a click left the wall on {second}")
             state["dark"] = True
             page.wait_for_timeout(8000)
             if page.evaluate("Wall.held.id") != "dark":

@@ -54,6 +54,24 @@ body.painted .chip { background: rgba(8, 12, 20, .5); }
 .waiting { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 2rem; }
 .turn { position: absolute; left: 0; right: 0; bottom: 0; height: .28rem; z-index: 3; background: transparent; }
 .turn i { display: block; height: 100%; background: var(--line-strong); transform-origin: left; transform: scaleX(0); }
+/* The lock (wall.js): shown while the mouse moves; locked, a faint padlock stays in the corner so it is known why
+   the wall has stopped taking turns. */
+.lock { position: absolute; right: 2.2rem; bottom: 1.4rem; z-index: 4; display: flex; align-items: center; gap: .7rem;
+  padding: .7rem 1.3rem .7rem 1rem; border: 0; border-radius: 2rem; background: rgba(21, 29, 41, .88); color: var(--ink);
+  font: 600 1.35rem/1 var(--sans); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .4s ease, background .2s ease; }
+.lock svg { width: 1.7rem; height: 1.7rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.lock .shackle { transition: transform .3s var(--ease); transform-origin: 16.5px 11px; }
+.lock:not(.on) .shackle { transform: translateY(-1.6px) rotate(28deg); }
+.lock.on { color: var(--accent); }
+.lock.on:not(:hover) { background: rgba(8, 12, 20, .55); }
+.lock:hover { background: var(--flat); }
+body.pointing .lock { opacity: 1; pointer-events: auto; }
+body:not(.pointing) .lock.on { opacity: .45; }
+body:not(.pointing) .lock.on span { display: none; }
+body.away .lock { opacity: 0 !important; pointer-events: none !important; }
+@keyframes lock-nudge { 30% { transform: scale(1.14); } 60% { transform: scale(.96); } }
+.lock.nudge { animation: lock-nudge .45s var(--ease); opacity: 1 !important; }
+
 .spark { display: block; width: 100%; height: 100%; overflow: visible; }
 .spark polyline { fill: none; stroke: currentColor; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .spark.up polyline { stroke: var(--up-ink); } .spark.down polyline { stroke: var(--down-ink); } .spark.flat polyline { stroke: var(--muted); }

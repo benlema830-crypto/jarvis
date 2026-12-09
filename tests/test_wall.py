@@ -60,6 +60,16 @@ class WhatTheWallShows(Kept):
         wall.rotate(now=1001)
         self.assertFalse(wall.state(1002)["hold"])
 
+    def test_the_lock_button_holds_any_screen_for_good(self):
+        wall.show("ticker", "nvda", now=1000)                      # a look at one stock runs out by itself...
+        data = wall.lock("ticker", now=1001)                        # ...locked, it never does
+        self.assertEqual((data["screen"], data["hold"], data["until"], data["symbol"]), ("ticker", True, None, "NVDA"))
+        self.assertTrue(wall.state(1001 + 9 * 3600)["hold"])
+        self.assertEqual(wall.lock("fire", now=1002)["screen"], "fire")
+        self.assertFalse(wall.rotate(now=1003)["hold"])             # the button again: turns again
+        with self.assertRaises(ValueError):
+            wall.lock("wait")                                       # the page's own placeholder is no screen
+
     def test_showing_something_switches_it_back_on(self):
         wall.dark(True, now=1000)
         self.assertTrue(wall.state(1001)["dark"])
