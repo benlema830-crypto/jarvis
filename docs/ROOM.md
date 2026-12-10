@@ -28,7 +28,7 @@ hold stops counting the moment the thing is found lit.
 | Room lights (ceiling, lamp) | No | Home Assistant automations, `cinema`, `lights_out`, `night_mode` and `night_work` (both through HA), `home_control` tool |
 | Monitor strips and screen sync | No | `cinema`, `night_mode`, `night_work`, `lights_out`, `wall`, `jarvis.py` (strips_fit), HA night automation, `screen_sync` tool |
 | PC lights (keyboard, case, card) | No | `night_mode`, `night_work`, `lights_out`, `pc_lights` tool, `scripts/rgb_flow.py` |
-| Screens powered down | No | `night_work`, `lights_out`, `pc_lights` tool; woken by `room_power` and by any key |
+| Screens powered down | No | `night_work`, `lights_out`, `pc_lights` tool, `night_mode` (keep-dark hold); woken by `room_power` (not while the hold is on) and by any key |
 | PC sleep and wake | **Partly**: a hold that keeps it awake (`room.claim("pc", who, "awake")`), read by the empty-room rule | `night_mode`, `room_power`, `sleep_computer` tool; kept awake by `room_power`, `night_work` and `wall`; woken by HA |
 | Volume of any speaker | In one place: `sound.py` (not under room.py: it is only ever the owner's ask) | `set_volume` and `media_control` tools; `remote.sound` and `morning_wakeup` still set a level their own way |
 | Which speaker the PC plays through | No | `jarvis.py` (speaker ready, sound off projector, alarm), `cinema`, `voice`, `presence_greeting` |
@@ -74,6 +74,10 @@ hold stops counting the moment the thing is found lit.
   and both screens off while its switch is on; what it found (the colour flow, screen sync, or the strips' own
   colour and effect, or off) is put back when it ends, and the screens are woken. It
   does not know about a film: asked for during movie night, it darkens the strips the film was using.
+- `pc_lights` keep-dark hold (2026-12-10): any "screens off" (the tool, `night_work`, `lights_out`) and
+  `night_mode.sleep_pc` start it; every 45 seconds, after two minutes without a key or the mouse, the screens are
+  switched off again. It ends on "screens on" (also `night_work` ending), night mode ending, or the morning alarm
+  or 9:30 AM. While it is on, `room_power` does not wake the screens when someone is seen.
 
 ### PC sleep and wake
 

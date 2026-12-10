@@ -1771,6 +1771,11 @@ def main():
         night_mode.start()
     except Exception as error:
         print(f"(Night mode couldn't watch for sleep: {error})", flush=True)
+    try:
+        import pc_lights    # screens asked to stay dark for the night before a restart stay dark
+        pc_lights.resume_keep_dark()
+    except Exception as error:
+        print(f"(The screens' keep-dark hold couldn't carry on: {error})", flush=True)
     import night_work   # the room dark for the night while the PC stays awake for running agents
     if night_work.start():
         print("Night work mode watch on.", flush=True)

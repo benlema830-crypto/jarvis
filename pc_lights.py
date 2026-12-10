@@ -8,13 +8,14 @@ agent. This switches each of the three, and nothing else on the PC stops.
 
 Each part reports what was observed: the backlights are read back through Home Assistant, the PC lights from
 OpenRGB's own record of what each device shows. Windows gives no reading for screens that are powered down, so
-that part says "sent".
+that part says "sent". Since 2026-12-10 "off" also keeps them dark for the night (see "keeping them dark").
 """
 import ctypes
 import importlib.util
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -216,17 +217,152 @@ def _screens_power(state):
 
 
 def _screens(on):
-    import threading
     if on:
+        end_keep_dark("the screens were asked back on")
         _screens_power(-1)
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, 0, 1, 0, 0)   # some monitors only wake on input
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, 0, -1, 0, 0)
         return "Screens: wake sent."
-    timer = threading.Timer(SCREENS_OFF_AFTER, _screens_power, args=(2,))
-    timer.daemon = True
-    timer.start()
-    return (f"Screens: both go dark in {SCREENS_OFF_AFTER} seconds (sent; Windows can't confirm it). They come back "
-            "when the mouse or keyboard is touched, or when asked for.")
+    until = keep_dark(first=SCREENS_OFF_AFTER)
+    return (f"Screens: both go dark in {SCREENS_OFF_AFTER} seconds (sent; Windows can't confirm it), and stay dark "
+            f"until {_clock_words(until)}: whenever nobody has touched the mouse or keyboard for "
+            f"{KEEP_DARK_IDLE // 60} minutes they are switched off again. Touching the mouse or keyboard still wakes "
+            "them; asking for the screens on ends the hold.")
+
+
+# ---------- keeping them dark ----------
+# Asked for 2026-12-10, 00:12: "keep my monitor screens off all night". One "off" message lasts only until anything
+# wakes the screens, and that night they were back within minutes. So "off" starts a hold: every KEEP_DARK_EVERY
+# seconds, if nobody has touched the mouse or keyboard for KEEP_DARK_IDLE seconds, "off" is sent again. Real use
+# still wakes them; they only go dark again once it stops. The hold ends when the screens are asked back on, when
+# night work mode or night mode ends, or at the morning alarm or 9:30 AM, whichever comes first. It is saved, so a
+# restart of Jarvis keeps it.
+
+KEEP_DARK_PATH = HERE / "data" / "keep-dark.json"
+KEEP_DARK_EVERY = 45        # seconds between looks
+KEEP_DARK_IDLE = 120        # seconds without a key or the mouse before the screens are switched off again
+MORNING_END = (9, 30)
+
+_hold_lock = threading.Lock()
+_hold = {"until": None, "stop": None}
+
+
+def _clock_words(at):
+    return time.strftime("%I:%M %p", time.localtime(at)).lstrip("0")
+
+
+def keep_dark_until(now=None, alarm=None):
+    """When a hold started at `now` ends: the next 9:30 AM, or that morning's alarm if it comes first."""
+    import datetime
+    now = time.time() if now is None else now
+    at = datetime.datetime.fromtimestamp(now)
+    morning = datetime.time(*MORNING_END)
+    day = at.date() if at.time() < morning else at.date() + datetime.timedelta(days=1)
+    end = datetime.datetime.combine(day, morning)
+    try:
+        if alarm is None:
+            import morning_wakeup
+            alarm = morning_wakeup.wake_time(day)
+        if alarm:
+            ring = datetime.datetime.combine(day, alarm)
+            if at < ring < end:
+                end = ring
+    except Exception:
+        pass
+    return end.timestamp()
+
+
+def _idle_seconds():
+    """Seconds since a key or the mouse was touched (any input, Jarvis's own nudges included)."""
+    import win32api
+    return (win32api.GetTickCount() - win32api.GetLastInputInfo()) / 1000.0
+
+
+def _save_hold(until):
+    import json
+    import os
+    KEEP_DARK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temp = KEEP_DARK_PATH.with_suffix(".tmp")
+    temp.write_text(json.dumps({"until": until}), encoding="utf-8")
+    os.replace(temp, KEEP_DARK_PATH)
+
+
+def keeping_dark(now=None):
+    """The hold is on: other features leave the screens alone (no wake, no nudge) while it is."""
+    until = _hold["until"]
+    return bool(until and (time.time() if now is None else now) < until)
+
+
+def keep_look(now, idle, until):
+    """One look of the hold: "end" when its time is up, "off" when the screens should be switched off again,
+    None when someone is using the PC."""
+    if now >= until:
+        return "end"
+    if idle is None or idle >= KEEP_DARK_IDLE:
+        return "off"
+    return None
+
+
+def keep_dark(until=None, first=None, save=True, log=print):
+    """Start (or extend) the hold; returns when it ends. `first`: seconds before the first "off" (None: the first
+    look decides, by idle time)."""
+    until = until or keep_dark_until()
+    with _hold_lock:
+        if _hold["stop"]:
+            _hold["stop"].set()
+        stop = threading.Event()
+        _hold.update(until=until, stop=stop)
+        if save:
+            _save_hold(until)
+
+    def loop():
+        if first is not None:
+            if stop.wait(first):
+                return
+            _screens_power(2)
+        while not stop.wait(KEEP_DARK_EVERY):
+            try:
+                idle = _idle_seconds()
+            except Exception:
+                idle = None
+            what = keep_look(time.time(), idle, until)
+            if what == "end":
+                end_keep_dark("its time is up")
+                return
+            if what == "off":
+                _screens_power(2)
+    threading.Thread(target=loop, daemon=True, name="keep-dark").start()
+    log(f"(Screens: kept dark until {_clock_words(until)})")
+    return until
+
+
+def end_keep_dark(why="", log=print):
+    """End the hold. True when one was on."""
+    with _hold_lock:
+        stop, was = _hold["stop"], _hold["until"]
+        _hold.update(until=None, stop=None)
+        if stop:
+            stop.set()
+        try:
+            KEEP_DARK_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if was:
+        log(f"(Screens: no longer kept dark{': ' + why if why else ''})")
+    return bool(was)
+
+
+def resume_keep_dark():
+    """At Jarvis's start: a hold saved before a restart carries on until its time. Its end time, or None."""
+    import json
+    try:
+        until = json.loads(KEEP_DARK_PATH.read_text(encoding="utf-8")).get("until")
+    except (OSError, ValueError):
+        return None
+    if not until or until <= time.time():
+        end_keep_dark()
+        return None
+    return keep_dark(until=until, save=False)
 
 
 def _status():
@@ -237,7 +373,8 @@ def _status():
         lines.append("Monitor backlights: " + home_assistant.status(BACKLIGHTS))
     except Exception as error:
         lines.append(f"Monitor backlights: unknown ({error})")
-    lines.append("Screens: Windows doesn't report whether they are powered down.")
+    lines.append("Screens: Windows doesn't report whether they are powered down." +
+                 (f" They are being kept dark until {_clock_words(_hold['until'])}." if keeping_dark() else ""))
     return "\n".join(lines)
 
 

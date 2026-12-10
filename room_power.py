@@ -380,6 +380,8 @@ def _arm(on):
 
 def _screens():
     import pc_lights
+    if pc_lights.keeping_dark():    # asked to stay dark for the night (2026-12-10): a walk-in doesn't wake them
+        return
     pc_lights._screens(True)
 
 

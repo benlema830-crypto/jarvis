@@ -179,13 +179,17 @@ class PcLightsTest(unittest.TestCase):
             pc_lights.control("off", "ceiling")
 
     def test_screens_go_dark_after_a_pause_and_wake_at_once(self):
-        with mock.patch.object(threading, "Timer") as timer, mock.patch.object(pc_lights, "_screens_power") as power:
+        # Since 2026-12-10 the pause is the first step of the keep-dark hold (tests/test_keep_dark.py).
+        with mock.patch.object(pc_lights, "keep_dark", return_value=0) as keep, \
+                mock.patch.object(pc_lights, "_screens_power") as power:
             self.assertIn("sent", pc_lights._screens(False))
             power.assert_not_called()
-            self.assertEqual(timer.call_args.kwargs["args"], (2,))
-        with mock.patch.object(pc_lights, "_screens_power") as power, mock.patch.object(pc_lights.ctypes, "windll"):
+            keep.assert_called_once_with(first=pc_lights.SCREENS_OFF_AFTER)
+        with mock.patch.object(pc_lights, "_screens_power") as power, mock.patch.object(pc_lights.ctypes, "windll"), \
+                mock.patch.object(pc_lights, "end_keep_dark") as end:
             pc_lights._screens(True)
             power.assert_called_once_with(-1)
+            end.assert_called_once()
 
     def test_receipts_follow_what_each_part_reported(self):
         import truth_guard

@@ -230,6 +230,7 @@ def after_wake(now=None):
             _switch(NIGHT, False, timeout=5)
             _cached.update(on=False, at=time.time())
             lines.append("night mode ended for the morning")
+            _keep_dark(False)
             lines.append(_projector(False))
             lines.append(_sync_back())
         except Exception as error:
@@ -338,6 +339,7 @@ def sleep_pc(delay=SLEEP_DELAY):
     if time.time() - _sleep_asked[0] < 60:
         return []
     _sleep_asked[0] = time.time()
+    _keep_dark(True)      # anything that wakes the PC in the night finds its screens going dark again
     timer = threading.Timer(delay, tools._suspend)
     timer.daemon = True
     timer.start()
@@ -361,6 +363,8 @@ def _watch(last):
         return last
     if on and last is False:
         sleep_pc()
+    if not on and last:
+        _keep_dark(False)
     elif on and last:
         said = _keep_candle()
         if said:
@@ -391,6 +395,7 @@ def control(action):
     _cached.update(on=on, at=time.time())
     if not on:
         lines = ["Confirmed: night mode is off. The room lights stay as they are."]
+        _keep_dark(False)
         if _read().get("red"):
             lines.append(_restore_pc())
             _write(red=False)
@@ -417,6 +422,19 @@ def control(action):
     return (f"Night mode is on. {room} The computer goes to sleep in {SLEEP_DELAY} seconds, and as it does the "
             "monitor strips glow red on a dim candle flicker (screen sync stays stopped) and the PC's own lights turn red; they go back to normal when it wakes. The projector, "
             f"if it is on, is being switched to the night display for the night.{paused}")
+
+
+def _keep_dark(on):
+    """The screens kept dark for the night (pc_lights, asked for 2026-12-10), or no longer."""
+    try:
+        import pc_lights
+        if on:
+            pc_lights.keep_dark()
+        else:
+            pc_lights.end_keep_dark("night mode ended")
+    except Exception as error:
+        print(f"(Night mode: the screens' keep-dark hold could not be {'started' if on else 'ended'}: {error})",
+              flush=True)
 
 
 RULE = ("Night mode turns the room lights off, keeps presence from switching them back on, puts the PC to sleep, "

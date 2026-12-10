@@ -8,6 +8,7 @@ import night_mode
 
 SYNC = {"running": False, "did": []}
 MEMORY = {}
+KEPT_DARK = []
 
 
 def setUpModule():
@@ -27,6 +28,7 @@ def setUpModule():
     for owner, name, value in ((night_mode, "_projector", lambda lit: ""),
                                (screen_sync, "running", lambda: SYNC["running"]),
                                (screen_sync, "control", control), (pc_lights, "desk_candle", candle),
+                               (night_mode, "_keep_dark", lambda on: KEPT_DARK.append(on)),
                                (night_mode, "_read", lambda: dict(MEMORY)),
                                (night_mode, "_write", lambda **c: MEMORY.update(c))):
         patch = mock.patch.object(owner, name, value)
