@@ -1666,6 +1666,8 @@ def main():
             try:
                 if voice.wanted_output:
                     voice.reclaim_output(bluetooth_audio.connected)
+                else:
+                    voice.leave_missing_output(bluetooth_audio.connected)
             except Exception as e:
                 print(f"(Couldn't return to the chosen speaker: {e!r})", flush=True)
     threading.Thread(target=speaker_watch, daemon=True, name="speaker-watch").start()

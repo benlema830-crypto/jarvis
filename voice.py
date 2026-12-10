@@ -468,6 +468,22 @@ class Voice:
         print(f"(Speaker connected: speaking through {now} again)", flush=True)
         return True
 
+    def leave_missing_output(self, connected) -> bool:
+        """Move the voice to the stand-in when the speaker it plays through has gone from Windows' live list.
+        On 2026-12-09 Echo-3VC dropped off when an Echo Dot paired, and he stayed set to it, speaking into
+        nothing: a vanished Bluetooth speaker doesn't always stall the stream, and the audio library's own device
+        list keeps it until it is re-read. `connected(name)` asks Windows. Never in the middle of a sentence."""
+        name = self.output
+        if not name or not self._idle.is_set() or connected(name):
+            return False
+        new = stand_in()
+        if new and not connected(new):
+            new = ""
+        now = self.set_output(new)
+        self.wanted_output = name
+        print(f"(Speaker '{name}' is gone - speaking through {now} until it is back)", flush=True)
+        return True
+
     def refresh_outputs(self):
         """Re-read the device list, so a Bluetooth speaker that connected after startup can be found.
         PortAudio only sees devices present when it started, and restarting it closes every stream,

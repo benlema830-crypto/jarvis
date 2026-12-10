@@ -23,7 +23,7 @@ CALLED = {
     "bluetooth": ("bose", "soundlink", "bluetooth"), "bose": ("bose", "soundlink"),
     "headset": ("headset", "headphone", "inzone", "earbud", "buds"),
     "headphones": ("headset", "headphone", "inzone", "earbud", "buds"),
-    "echo": ("echo",), "alexa": ("echo", "alexa"), "amazon": ("echo", "alexa"),
+    "echo": ("echo",), "dot": ("echo dot",),"alexa": ("echo", "alexa"), "amazon": ("echo", "alexa"),
     "projector": ("dangbei", "projector"), "wall": ("dangbei", "projector"), "tv": ("dangbei", "projector", "tv"),
     "monitor": ("monitor", "display", "oled", "asus", "nvidia"), "monitors": ("monitor", "display", "oled", "asus", "nvidia"),
 }
