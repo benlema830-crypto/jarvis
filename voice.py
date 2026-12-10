@@ -211,6 +211,15 @@ def find_output(name: str) -> int | None:
     return next((i for i, n in output_devices() if name in n.lower() or n.lower() in name), None)
 
 
+def stand_in() -> str:
+    """The output to speak through while the chosen one is away: JARVIS_FALLBACK_OUTPUT if it is connected,
+    otherwise "" (the Windows default). Asked for 2026-12-09: the Echo is his speaker, the projector stands in
+    for it, so the voice no longer lands on whatever Windows happens to have as its default."""
+    name = os.getenv("JARVIS_FALLBACK_OUTPUT", "").strip()
+    device = find_output(name)
+    return dict(output_devices()).get(device, "") if device is not None else ""
+
+
 class _Player:
     """One always-open output stream that plays queued chunks back to back."""
 
@@ -333,9 +342,10 @@ class Voice:
         device = find_output(self.output)
         self.wanted_output = ""  # the owner's chosen speaker while it is away; see reclaim_output
         if self.output and device is None:
-            print(f"(Speaker '{self.output}' not found - using the Windows default output until it connects)",
-                  flush=True)
-            self.wanted_output, self.output = self.output, ""
+            self.wanted_output, self.output = self.output, stand_in()
+            device = find_output(self.output)
+            print(f"(Speaker '{self.wanted_output}' not found - using {self.output or 'the Windows default output'}"
+                  " until it connects)", flush=True)
         self._player = _Player(RATE, device)
         self._player_lock = threading.Lock()  # held while swapping devices, so no chunk lands on a closed player
         threading.Thread(target=self._synth_worker, daemon=True).start()
@@ -705,7 +715,9 @@ class Voice:
         wanted = getattr(self, 'output', '')
         device = find_output(wanted)
         if wanted and device is None:  # the chosen speaker dropped: say where the voice really is, and come back
-            self.wanted_output, self.output = wanted, ""
+            self.wanted_output = self.wanted_output or wanted  # the stand-in dropping keeps the wait for the Echo
+            self.output = stand_in()
+            device = find_output(self.output)
         new = _Player(RATE, device)
         with self._player_lock:
             old, self._player = self._player, new

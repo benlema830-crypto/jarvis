@@ -1276,9 +1276,9 @@ def audio_output(action: str, device: str = "") -> str:
                 using = f"the Windows default output, which is {_speaker_volume()[1]} right now"
             except Exception:
                 using = "the Windows default output"
-            away = getattr(VOICE, "wanted_output", "")
-            if away:
-                using += f". The chosen speaker, {away}, isn't connected; you'll switch back to it when it is"
+        away = getattr(VOICE, "wanted_output", "")
+        if away:  # on the default or on the stand-in (the projector for the Echo)
+            using += f". The chosen speaker, {away}, isn't connected; you'll switch back to it when it is"
         return f"Audio outputs:\n{numbered}\nCurrently using: {using}"
     if action == "test":
         VOICE.wait()  # don't talk over the test
